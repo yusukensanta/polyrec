@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.5.173] - 2026-12-01
+
 ### Changed
 
 - PolyRec remembers the source you last picked or recorded and selects it again when it starts, or when the game is started again: a window by its app, a display by its name. REC no longer starts out disabled every time.
