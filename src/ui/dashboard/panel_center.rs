@@ -272,15 +272,28 @@ impl App {
             if let Some(active) = self.session.active()
                 && self.recording_status.as_ref().map(|c| c.secs) != Some(secs)
             {
-                let stem = crate::recording_naming::resolve_finished_recording_stem(
-                    &active.naming,
-                    &active.app_name,
-                    &active.output_dir,
-                );
+                // A custom-prefix name lists the output folder for its
+                // number: once a recording, not every second on the
+                // dashboard's thread (a big or network folder hitched it).
+                // A process name only formats the time.
+                let name = match (&active.naming, &self.recording_status) {
+                    (crate::recording_naming::RecordingNaming::CustomPrefix(_), Some(cache)) => {
+                        cache.name.clone()
+                    }
+                    _ => format!(
+                        "{}.mp4",
+                        crate::recording_naming::resolve_finished_recording_stem(
+                            &active.naming,
+                            &active.app_name,
+                            &active.output_dir,
+                        )
+                    ),
+                };
                 self.recording_status = Some(RecordingStatusCache {
                     secs,
-                    name: format!("{stem}.mp4"),
-                    file_bytes: std::fs::metadata(&active.output_path).ok().map(|m| m.len()),
+                    name,
+                    // Read off the dashboard's thread -- see `FreeSpaceCache`.
+                    file_bytes: self.free_space.file_bytes_of(&active.output_path),
                 });
             }
 

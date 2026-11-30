@@ -161,6 +161,10 @@ impl App {
                             ui.data_mut(|d| d.insert_temp(hover_id, response.hovered()));
                             if response.clicked() {
                                 self.selected_source = Some(i);
+                                // Saved with the rest at exit, or as a
+                                // recording starts.
+                                self.config.last_source =
+                                    Some(super::source_memory::remember(source));
                             }
                             ui.add_space(SPACE_NORMAL);
                         }

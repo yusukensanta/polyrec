@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- PolyRec remembers the source you last picked or recorded and selects it again when it starts, or when the game is started again: a window by its app, a display by its name. REC no longer starts out disabled every time.
+
+### Fixed
+
+- PolyRec no longer closes with a crash report when the graphics driver resets or the GPU is lost (after a driver update, or a game crashing the GPU). It saves a recording that was running and starts again on the new device, as it was meant to; the check for a lost device was itself what crashed.
+- When the picked window or display can't be captured (it closed just before, or Windows won't capture it, such as the desktop), the recording no longer shows "● Recording" with no picture until you stop: a toast says so at once. The same toast appears as soon as a recorded window closes.
+- The update check waits longer on a slow connection (30 s instead of 5 s), and one that couldn't reach GitHub tries again after 10 minutes instead of the next day. Downloading an update no longer fails on a slow but steady connection: only a download that stops for 30 s is given up.
+- The dashboard no longer stutters when the recording folder is on a slow, network or USB drive: free space and the recording's size are read in the background, and a numbered (custom prefix) name lists the folder once per recording instead of every second.
+
+### Security
+
+- Updated the url library to 2.5.9 (RUSTSEC-2026-0592: a stack overflow on nested blob: URLs). PolyRec only reads GitHub's own release URLs with it.
+
 ## [v0.5.172] - 2026-11-15
 
 ### Changed

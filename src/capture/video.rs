@@ -703,6 +703,10 @@ pub async fn run_video_capture(
     // on composing frames at the first rate, only for the pacer to drop them.
     let mut asked_fps = fps.get();
     let opening = std::time::Instant::now();
+    // A capture that can't open (the window closed between the click and
+    // the start, or it's one Windows won't capture, such as the desktop
+    // itself) is a lost source like one lost later: the recording runs on
+    // with no picture, and the dashboard says so at once.
     let res = CaptureResources::open(
         target,
         capture_size,
@@ -710,7 +714,8 @@ pub async fn run_video_capture(
         hide_cursor,
         update_interval_for(asked_fps),
         gpu.as_ref(),
-    )?;
+    )
+    .inspect_err(|_| ctrl.video_source_lost())?;
     let opened = ctrl.clock.elapsed();
     tracing::info!(
         "video capture opened in {:?}, {opened:?} into the recording: {}x{} at up to {asked_fps} fps, frames {}, Windows' capture border {}",

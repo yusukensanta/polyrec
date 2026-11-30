@@ -386,22 +386,66 @@ impl App {
     /// every `FREE_SPACE_CHECK_INTERVAL` -- or immediately if the output dir
     /// itself changed since the last check (typing a new path, or Browse...),
     /// so switching drives doesn't show a stale number from the old one.
-    pub(super) fn refresh_free_space(&mut self) {
+    ///
+    /// The probe runs on a thread of its own, one at a time (see
+    /// `FreeSpaceCache`); its answer is taken here on a later frame. While
+    /// recording it also reads the file's size, every second, for the size
+    /// shown under the timer.
+    pub(super) fn refresh_free_space(&mut self, ctx: &egui::Context) {
         const FREE_SPACE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3);
+        const WHILE_RECORDING: std::time::Duration = std::time::Duration::from_secs(1);
 
+        if let Some(rx) = &self.free_space.pending {
+            match rx.try_recv() {
+                Ok(probe) => {
+                    self.free_space.pending = None;
+                    // An answer for a folder since changed would show the
+                    // old drive's number: dropped, the new folder is due.
+                    if probe.dir == self.config.output_dir {
+                        self.free_space.bytes = probe.free;
+                        self.free_space.checked_dir = Some(probe.dir);
+                    }
+                    if probe.file.is_some() {
+                        self.free_space.file_bytes = probe.file;
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.free_space.pending = None;
+                }
+            }
+        }
+
+        let recording = self.session.active().map(|a| a.output_path.clone());
+        let every = if recording.is_some() {
+            WHILE_RECORDING
+        } else {
+            FREE_SPACE_CHECK_INTERVAL
+        };
         let dir_changed =
             self.free_space.checked_dir.as_deref() != Some(self.config.output_dir.as_path());
         let due = self
             .free_space
             .checked_at
-            .is_none_or(|t| t.elapsed() >= FREE_SPACE_CHECK_INTERVAL);
+            .is_none_or(|t| t.elapsed() >= every);
         if !dir_changed && !due {
             return;
         }
-
-        self.free_space.bytes = crate::disk_space::free_bytes(&self.config.output_dir).ok();
         self.free_space.checked_at = Some(Instant::now());
-        self.free_space.checked_dir = Some(self.config.output_dir.clone());
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dir = self.config.output_dir.clone();
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("disk-probe".into())
+            .spawn(move || {
+                let _ = tx.send(super::state::DiskProbe::run(dir, recording));
+                ctx.request_repaint();
+            });
+        match spawned {
+            Ok(_) => self.free_space.pending = Some(rx),
+            Err(e) => tracing::warn!("couldn't start the free-space check: {e}"),
+        }
     }
 
     /// Keeps the source/audio-device lists live without a manual Refresh
@@ -470,6 +514,15 @@ impl App {
             self.sources = sources;
             self.source_icon_textures.clear();
             self.selected_source = selected;
+        }
+        // Nothing selected (a fresh start, or the selected window closed):
+        // pick the remembered source if it's (back) in the list -- the game
+        // started again, say. Not during a recording, whose source is fixed.
+        if self.selected_source.is_none()
+            && !self.has_recording()
+            && let Some(last) = &self.config.last_source
+        {
+            self.selected_source = super::source_memory::find(&self.sources, last);
         }
 
         let new_audio_devices = snapshot.audio_devices;
@@ -627,6 +680,7 @@ impl App {
         );
         let naming = self.resolve_recording_naming();
         let kind = source.kind;
+        let remembered = super::source_memory::remember(&source);
         let starting = std::time::Instant::now();
         match self.session.start_capture(
             source,
@@ -655,6 +709,12 @@ impl App {
                 // about this one.
                 self.notices.clear();
                 self.last_recording.started(audio_labels, app_name);
+                if self.config.last_source.as_ref() != Some(&remembered) {
+                    self.config.last_source = Some(remembered);
+                    if let Err(e) = self.config.save() {
+                        tracing::warn!("couldn't save the source to pick next time: {e}");
+                    }
+                }
             }
             Err(e) => {
                 tracing::error!("start_capture failed for app={app_name:?}: {e}");

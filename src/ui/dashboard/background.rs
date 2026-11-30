@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 
 impl App {
     pub(super) fn poll_background_work(&mut self, ctx: &egui::Context, s: &'static Strings) {
-        self.refresh_free_space();
+        self.refresh_free_space(ctx);
         self.refresh_sources_and_audio_if_due(ctx);
         self.poll_self_update_result(ctx);
 
@@ -20,13 +20,20 @@ impl App {
         if let Some(rx) = &self.update_check_rx
             && let Ok(result) = rx.try_recv()
         {
-            if result.is_some() {
-                self.update_available = result;
+            self.update_check_failed = result.is_err();
+            match result {
+                Ok(Some(update)) => self.update_available = Some(update),
+                Ok(None) => {}
+                Err(e) => tracing::warn!(
+                    "update check failed, trying again in {} min: {e}",
+                    UPDATE_RETRY_AFTER.as_secs() / 60
+                ),
             }
             self.update_check_rx = None;
         }
         if update_check_is_due(
             self.update_checked_at.elapsed(),
+            self.update_check_failed,
             self.update_check_rx.is_some(),
             matches!(self.self_update.state, SelfUpdateState::Idle),
         ) {
@@ -281,18 +288,35 @@ impl App {
 /// use Highlight -- never offered one.
 const UPDATE_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
+/// How soon to look again after a look that couldn't reach GitHub (offline
+/// at sign-in, a slow link): waiting the full day hid a release for that long.
+const UPDATE_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// What one update check answers: see `update_check::check_for_update`.
+pub(super) type UpdateCheckResult = Result<Option<crate::update_check::AvailableUpdate>, String>;
+
 /// Whether to look for a newer release again, `since_last` after the last
-/// look started: not while that one is still `waiting` for its answer, and
+/// look started -- a day later, or `UPDATE_RETRY_AFTER` if that look
+/// `failed`: not while that one is still `waiting` for its answer, and
 /// not while an update is being confirmed or installed (`idle` false),
 /// which a new answer would change under the user's hands.
-fn update_check_is_due(since_last: std::time::Duration, waiting: bool, idle: bool) -> bool {
-    !waiting && idle && since_last >= UPDATE_CHECK_EVERY
+fn update_check_is_due(
+    since_last: std::time::Duration,
+    failed: bool,
+    waiting: bool,
+    idle: bool,
+) -> bool {
+    let every = if failed {
+        UPDATE_RETRY_AFTER
+    } else {
+        UPDATE_CHECK_EVERY
+    };
+    !waiting && idle && since_last >= every
 }
 
 /// Looks for a newer release off the dashboard's thread; the answer comes
 /// on the channel.
-pub(super) fn start_update_check()
--> std::sync::mpsc::Receiver<Option<crate::update_check::AvailableUpdate>> {
+pub(super) fn start_update_check() -> std::sync::mpsc::Receiver<UpdateCheckResult> {
     let (tx, rx) = std::sync::mpsc::channel();
     tokio::spawn(async move {
         let result = crate::update_check::check_for_update(env!("CARGO_PKG_VERSION")).await;
@@ -460,13 +484,34 @@ mod tests {
         assert!(!update_check_is_due(
             day - Duration::from_secs(1),
             false,
+            false,
             true
         ));
-        assert!(update_check_is_due(day, false, true));
+        assert!(update_check_is_due(day, false, false, true));
         // Not on top of a look still under way, nor while the user is
         // confirming or installing the update on offer.
-        assert!(!update_check_is_due(day * 3, true, true));
-        assert!(!update_check_is_due(day * 3, false, false));
+        assert!(!update_check_is_due(day * 3, false, true, true));
+        assert!(!update_check_is_due(day * 3, false, false, false));
+    }
+
+    #[test]
+    fn a_look_that_could_not_reach_github_is_tried_again_in_ten_minutes() {
+        use std::time::Duration;
+        let failed = true;
+        assert!(!update_check_is_due(
+            Duration::from_secs(9 * 60),
+            failed,
+            false,
+            true
+        ));
+        assert!(update_check_is_due(UPDATE_RETRY_AFTER, failed, false, true));
+        assert!(!update_check_is_due(
+            UPDATE_RETRY_AFTER,
+            !failed,
+            false,
+            true
+        ));
+        assert!(!update_check_is_due(UPDATE_RETRY_AFTER, failed, true, true));
     }
 
     #[test]
