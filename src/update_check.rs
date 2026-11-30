@@ -4,6 +4,8 @@
 //! files fetched to check that). Failure (no internet, GitHub unreachable,
 //! rate-limited, repo has no releases yet, release not signed) is never
 //! surfaced to the user as an error; it just means no update banner shows.
+//! A check that couldn't reach GitHub is logged and tried again sooner (see
+//! the dashboard's `update_check_is_due`).
 
 use serde::Deserialize;
 
@@ -47,16 +49,37 @@ fn offered_update(current_version: &str, tag: &str, signed: bool) -> Option<Avai
     })
 }
 
-pub async fn check_for_update(current_version: &str) -> Option<AvailableUpdate> {
+/// Looks for a newer signed release: `Ok(None)` when there's none, `Err`
+/// (with why, for the log) when GitHub couldn't be asked or answered
+/// something unreadable -- worth asking again soon rather than in a day.
+///
+/// Time limits: 10 s to connect, 30 s in all. It used to be 5 s in all,
+/// which a slow or busy link (a game downloading an update) ran out of, and
+/// the check then said nothing until the next day.
+pub async fn check_for_update(current_version: &str) -> Result<Option<AvailableUpdate>, String> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
     let client = reqwest::Client::builder()
         .user_agent(concat!("polyrec-update-check/", env!("CARGO_PKG_VERSION")))
-        .timeout(std::time::Duration::from_secs(5))
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(30))
         .build()
-        .ok()?;
-    let release: GithubRelease = client.get(&url).send().await.ok()?.json().await.ok()?;
-    if !is_newer(current_version, &release.tag_name)? {
-        return None;
+        .map_err(|e| format!("building the HTTP client: {e}"))?;
+    let response = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("asking GitHub for the latest release: {e}"))?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None); // no release published yet: nothing to offer, by design
+    }
+    let release: GithubRelease = response
+        .error_for_status()
+        .map_err(|e| format!("asking GitHub for the latest release: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("reading GitHub's answer: {e}"))?;
+    if is_newer(current_version, &release.tag_name) != Some(true) {
+        return Ok(None);
     }
     let signed = match crate::self_update::fetch_signed_sums(&release.tag_name).await {
         Ok(_) => true,
@@ -65,7 +88,7 @@ pub async fn check_for_update(current_version: &str) -> Option<AvailableUpdate> 
             false
         }
     };
-    offered_update(current_version, &release.tag_name, signed)
+    Ok(offered_update(current_version, &release.tag_name, signed))
 }
 
 #[cfg(test)]

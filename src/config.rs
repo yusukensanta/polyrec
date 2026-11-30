@@ -108,6 +108,21 @@ pub struct Config {
     /// Defaults to `""`, which `sanitize_filename_component` turns into
     /// `"recording"`.
     pub custom_recording_prefix: String,
+    /// The source last picked or recorded, picked again when nothing is
+    /// selected and it's in the list: at the next start, or when the game
+    /// is started again. Every start used to begin with nothing selected
+    /// and REC disabled. `None` until a source is first picked.
+    pub last_source: Option<LastSource>,
+}
+
+/// What `Config::last_source` knows a source by: handles change with every
+/// run, so a window by its exe (`exe_name`), a display by its label
+/// (`display`, e.g. "🖥 Display 1 (2560×1440)"). One of the two is set.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct LastSource {
+    pub exe_name: String,
+    pub display: String,
 }
 
 /// A user-pinned app for `Config::registered_app_audio` -- picked once via
@@ -376,6 +391,7 @@ impl Default for Config {
             close_to_tray: false,
             use_process_name_for_recording: true,
             custom_recording_prefix: String::new(),
+            last_source: None,
         }
     }
 }

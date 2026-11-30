@@ -77,6 +77,12 @@ impl CaptureControl {
         self.lost_sources_mut().clone()
     }
 
+    /// Whether the video source went away -- `lost_sources().video`
+    /// without copying the audio lists, for a check run every frame.
+    pub fn is_video_lost(&self) -> bool {
+        self.lost_sources_mut().video
+    }
+
     fn lost_sources_mut(&self) -> std::sync::MutexGuard<'_, LostSources> {
         self.lost.lock().unwrap_or_else(PoisonError::into_inner)
     }

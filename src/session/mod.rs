@@ -108,6 +108,11 @@ impl ActiveCapture {
         self.pipeline.ctrl.lost_sources()
     }
 
+    /// Whether the video source has gone away -- see `lost_sources`.
+    pub fn is_video_lost(&self) -> bool {
+        self.pipeline.ctrl.is_video_lost()
+    }
+
     /// True once the recorder actor has exited on its own (e.g. its
     /// disk-full check tripped) rather than via `SessionManager::stop_capture`.
     pub fn recorder_finished(&self) -> bool {

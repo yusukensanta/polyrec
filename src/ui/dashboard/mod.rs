@@ -18,6 +18,7 @@ mod panel_source;
 mod popups;
 mod preview;
 mod recent;
+mod source_memory;
 mod state;
 mod status_badge;
 mod theme;
@@ -109,9 +110,12 @@ pub struct App {
     refresh_rx: Option<mpsc::Receiver<actions::RefreshSnapshot>>,
     hotkey_listener: Option<HotkeyListener>,
     update_available: Option<crate::update_check::AvailableUpdate>,
-    update_check_rx: Option<mpsc::Receiver<Option<crate::update_check::AvailableUpdate>>>,
+    update_check_rx: Option<mpsc::Receiver<background::UpdateCheckResult>>,
     /// When the last check for an update was started.
     update_checked_at: std::time::Instant,
+    /// Whether the last check couldn't reach GitHub, so the next comes
+    /// sooner (`update_check_is_due`).
+    update_check_failed: bool,
     /// Whether Windows starts this copy of PolyRec at sign-in -- read from
     /// the registry at start and after each change (`autostart`).
     starts_with_windows: bool,
@@ -284,19 +288,26 @@ impl App {
                 .send_viewport_cmd(egui::ViewportCommand::Visible(true));
         }
 
-        // Fire-and-forget: checked at startup and once a day after (see
-        // `update_check_is_due`), polled in `logic`. Any failure (offline,
-        // GitHub unreachable, no releases yet) just means no banner shows --
-        // see update_check::check_for_update's doc comment.
+        // Fire-and-forget: checked at startup and once a day after -- ten
+        // minutes after one that couldn't reach GitHub (see
+        // `update_check_is_due`), polled in `logic`. A failure never shows
+        // as an error, just no banner -- see update_check::check_for_update.
         let update_check_rx = background::start_update_check();
 
         let recovery_rx = start_recovery(&config.output_dir);
 
+        // The source picked last time, if it's there now (see `source_memory`).
+        let sources = enumerate_sources();
+        let selected_source = config
+            .last_source
+            .as_ref()
+            .and_then(|last| source_memory::find(&sources, last));
+
         Self {
             config,
             session: SessionManager::new(),
-            sources: enumerate_sources(),
-            selected_source: None,
+            sources,
+            selected_source,
             source_filter: String::new(),
             audio_devices,
             selected_audio,
@@ -321,6 +332,7 @@ impl App {
             update_available: None,
             update_check_rx: Some(update_check_rx),
             update_checked_at: std::time::Instant::now(),
+            update_check_failed: false,
             starts_with_windows: crate::autostart::is_on(),
             recovery_rx,
             error_message: None,

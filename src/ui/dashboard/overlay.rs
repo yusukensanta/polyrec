@@ -275,10 +275,11 @@ impl HudWindow {
 /// immediate viewport without running its UI -- see `show_viewport_immediate`.
 const NO_WINDOW_YET_PANIC: &str = "the user callback was never called";
 
-/// Whether a panic with `message` is the one `show_viewport_immediate`
-/// catches and recovers from, which isn't worth a `crash_log` entry.
+/// Whether a panic with `message` is one PolyRec catches and recovers from,
+/// which isn't worth a `crash_log` entry: the one `show_viewport_immediate`
+/// catches, or wgpu's poll on a lost device (see `graphics_device`).
 pub fn is_caught_on_purpose(message: &str) -> bool {
-    message.contains(NO_WINDOW_YET_PANIC)
+    message.contains(NO_WINDOW_YET_PANIC) || super::graphics_device::is_caught_on_purpose()
 }
 
 /// `ctx.show_viewport_immediate` for one of PolyRec's own on-screen windows
