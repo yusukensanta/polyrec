@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The update check waits longer on a slow connection (30 s instead of 5 s), and one that couldn't reach GitHub tries again after 10 minutes instead of the next day. Downloading an update no longer fails on a slow but steady connection: only a download that stops for 30 s is given up.
 - The dashboard no longer stutters when the recording folder is on a slow, network or USB drive: free space and the recording's size are read in the background, and a numbered (custom prefix) name lists the folder once per recording instead of every second.
 
+### Security
+
+- Updated the url library to 2.5.9 (RUSTSEC-2026-0592: a stack overflow on nested blob: URLs). PolyRec only reads GitHub's own release URLs with it.
+
 ## [v0.5.172] - 2026-11-15
 
 ### Changed
