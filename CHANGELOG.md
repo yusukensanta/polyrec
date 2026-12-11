@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.5.175] - 2026-12-12
+
 ### Added
 
 - A notice when the recorded picture has been completely black for 10 seconds (protected video, or a game in exclusive full-screen).
