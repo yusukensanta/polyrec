@@ -735,3 +735,18 @@ fn an_unflagged_packet_is_left_alone() {
     apply_silent_flag(&mut samples, 1);
     assert_eq!(samples, vec![0.5, -0.25]);
 }
+
+#[test]
+fn a_late_app_is_found_by_exe_name_once_it_has_a_process() {
+    let source = |exe: &str, pids: Vec<u32>| AppAudioSource {
+        process_ids: pids,
+        exe_name: exe.into(),
+        display_name: exe.into(),
+        icon_rgba: None,
+    };
+    let sources = [source("Discord.exe", vec![]), source("game.exe", vec![7])];
+    assert_eq!(first_pid_of(&sources, "Discord.exe"), None);
+    assert_eq!(first_pid_of(&sources, "GAME.EXE"), Some(7));
+    let started = [source("discord.exe", vec![42, 43])];
+    assert_eq!(first_pid_of(&started, "Discord.exe"), Some(42));
+}

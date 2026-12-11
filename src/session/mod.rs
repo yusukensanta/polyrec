@@ -3,7 +3,9 @@ mod pipeline;
 pub mod recovery;
 pub mod state;
 
-pub use pipeline::{CaptureInputs, FpsSupport, estimated_bytes_per_sec, probe_fps_support};
+pub use pipeline::{
+    CaptureInputs, FpsSupport, app_tracks, estimated_bytes_per_sec, probe_fps_support,
+};
 
 use crate::capture::frame_rate::LiveFps;
 use crate::config::{BitrateMode, Codec, EncodeConfig, EncoderMode, ResolutionMode};

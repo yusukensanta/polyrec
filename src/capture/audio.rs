@@ -521,6 +521,62 @@ pub async fn run_process_loopback_capture(
     }
 }
 
+/// How often `run_app_audio_once_started` looks for the app.
+const APP_START_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The track of an app picked for recording that wasn't playing audio when
+/// the recording started (Discord before joining a call, a game launched
+/// after Record): silence until the app has an audio session, then its
+/// process loopback capture (`run_process_loopback_capture`) from there on.
+/// Such an app used to get no track at all for the whole recording.
+pub async fn run_app_audio_once_started(
+    exe_name: String,
+    track_id: TrackId,
+    ctrl: CaptureControl,
+    tx: mpsc::Sender<AudioSamples>,
+    gain: f32,
+) -> Result<(), AppError> {
+    crate::com::join_mta();
+    let mut coverage = TrackCoverage::new(track_id, ctrl.clock.elapsed());
+    let mut next_look = std::time::Instant::now();
+    let pid = loop {
+        if ctrl.is_stopped() {
+            return Ok(());
+        }
+        if !ctrl.is_paused()
+            && let Some(silence) = coverage.silence_due(ctrl.clock.elapsed())
+            && tx.send(silence).await.is_err()
+        {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= next_look {
+            next_look = std::time::Instant::now() + APP_START_CHECK_EVERY;
+            match enumerate_app_audio_sessions() {
+                Ok(sources) => {
+                    if let Some(pid) = first_pid_of(&sources, &exe_name) {
+                        break pid;
+                    }
+                }
+                Err(e) => tracing::debug!("looking for {exe_name}'s audio: {e}"),
+            }
+        }
+        tokio::time::sleep(IDLE_POLL * 5).await;
+    };
+    tracing::info!(
+        "{exe_name} started playing audio {:?} into the recording (pid {pid}); recording it on track {track_id:?}",
+        ctrl.clock.elapsed()
+    );
+    run_process_loopback_capture(pid, track_id, ctrl, tx, gain).await
+}
+
+/// The first process of `exe_name` among `sources` with an audio session.
+fn first_pid_of(sources: &[AppAudioSource], exe_name: &str) -> Option<u32> {
+    sources
+        .iter()
+        .filter(|source| source.exe_name.eq_ignore_ascii_case(exe_name))
+        .find_map(|source| source.process_ids.first().copied())
+}
+
 /// Best-effort: `OpenProcess` succeeding is enough to call `pid` alive,
 /// doesn't need real query rights. A pid getting reused by an unrelated
 /// process right after the original exits is the standard, accepted caveat

@@ -11,7 +11,8 @@
 use super::EncodeSettings;
 use crate::capture::CaptureControl;
 use crate::capture::audio::{
-    TARGET_CHANNELS, TARGET_SAMPLE_RATE, run_audio_capture, run_process_loopback_capture,
+    TARGET_CHANNELS, TARGET_SAMPLE_RATE, run_app_audio_once_started, run_audio_capture,
+    run_process_loopback_capture,
 };
 use crate::capture::frame_rate::{FPS_PRESETS, LiveFps, effective_fps, highest_encodable_fps};
 use crate::capture::video::{
@@ -66,7 +67,8 @@ pub struct CaptureInputs {
 impl CaptureInputs {
     /// One `(TARGET_SAMPLE_RATE, TARGET_CHANNELS)` encoder stream spec per
     /// audio track the pipeline will spawn: one per device, plus one per
-    /// process id across every app source (see `AppAudioSource::process_ids`).
+    /// process id across every app source (see `AppAudioSource::process_ids`),
+    /// and one for an app not playing audio yet (`app_tracks`).
     /// Every track is normalized to that same format before it reaches the
     /// encoder, so the *count* is the only thing that has to agree with the
     /// pipeline's track-id assignment -- deriving it here, next to the data
@@ -75,10 +77,17 @@ impl CaptureInputs {
         let app_tracks: usize = self
             .app_sources
             .iter()
-            .map(|(source, _)| source.process_ids.len())
+            .map(|(source, _)| app_tracks(source))
             .sum();
         vec![(TARGET_SAMPLE_RATE, TARGET_CHANNELS); self.devices.len() + app_tracks]
     }
+}
+
+/// How many audio tracks `source` is recorded as: one per process playing
+/// audio, or one for an app that isn't yet -- it's recorded once it starts
+/// (see `run_app_audio_once_started`).
+pub fn app_tracks(source: &AppAudioSource) -> usize {
+    source.process_ids.len().max(1)
 }
 
 /// Capture-side staging size, encoder output size, bitrate and frame rate for
@@ -502,9 +511,10 @@ impl CapturePipeline {
     /// `canonical_root_pid`, which already collapses a single app's
     /// parent/child helper processes -- e.g. Discord's GPU/renderer/utility
     /// processes -- down to one entry) each get their own track instead. A
-    /// registered-but-inactive entry (empty `process_ids`) contributes no
-    /// tracks at all. Track ids start at `first_track_id`, continuing on from
-    /// the device tracks.
+    /// registered-but-inactive entry (empty `process_ids`) gets one track,
+    /// silent until the app starts playing audio (`run_app_audio_once_started`).
+    /// Track ids start at `first_track_id`, continuing on from the device
+    /// tracks.
     fn spawn_app_audio_tracks(
         &mut self,
         app_sources: Vec<(AppAudioSource, f32)>,
@@ -515,21 +525,39 @@ impl CapturePipeline {
         let mut next_track_id = first_track_id;
         for (app_source, gain) in app_sources {
             tracing::info!(
-                "AppAudio diagnostic: source={} process_ids={:?} (empty means no capture task spawns for it at all)",
+                "AppAudio diagnostic: source={} process_ids={:?} (empty: recorded once it plays audio)",
                 app_source.exe_name,
                 app_source.process_ids
             );
-            for &target_pid in &app_source.process_ids {
+            let targets: Vec<Option<u32>> = if app_source.process_ids.is_empty() {
+                vec![None]
+            } else {
+                app_source.process_ids.iter().copied().map(Some).collect()
+            };
+            for target in targets {
                 let track_id = TrackId::new(next_track_id);
                 next_track_id += 1;
                 let (audio_tx, audio_rx) = mpsc::channel(AUDIO_CHANNEL_CAPACITY);
                 let ctrl = self.ctrl.clone();
-                let capture = spawn_capture_thread(
-                    format!("{log_prefix}AppAudioCapture[{track_id:?}] pid={target_pid}"),
-                    move || {
-                        run_process_loopback_capture(target_pid, track_id, ctrl, audio_tx, gain)
-                    },
-                );
+                let capture = match target {
+                    Some(target_pid) => spawn_capture_thread(
+                        format!("{log_prefix}AppAudioCapture[{track_id:?}] pid={target_pid}"),
+                        move || {
+                            run_process_loopback_capture(target_pid, track_id, ctrl, audio_tx, gain)
+                        },
+                    ),
+                    None => {
+                        let exe_name = app_source.exe_name.clone();
+                        spawn_capture_thread(
+                            format!(
+                                "{log_prefix}AppAudioCapture[{track_id:?}] {exe_name} (waiting)"
+                            ),
+                            move || {
+                                run_app_audio_once_started(exe_name, track_id, ctrl, audio_tx, gain)
+                            },
+                        )
+                    }
+                };
                 let level = self.new_audio_level();
                 let pump = spawn_audio_pump(
                     audio_rx,
@@ -667,6 +695,7 @@ mod tests {
 
     #[test]
     fn audio_track_specs_counts_one_track_per_device_and_per_app_process() {
+        // An app not playing audio yet gets one track, recorded once it does.
         let inputs = CaptureInputs {
             devices: vec![(device(), 1.0), (device(), 0.5)],
             app_sources: vec![(app_source(vec![10, 20]), 1.0), (app_source(vec![]), 1.0)],
@@ -674,7 +703,7 @@ mod tests {
         };
         assert_eq!(
             inputs.audio_track_specs(),
-            vec![(TARGET_SAMPLE_RATE, TARGET_CHANNELS); 4]
+            vec![(TARGET_SAMPLE_RATE, TARGET_CHANNELS); 5]
         );
     }
 

@@ -65,10 +65,10 @@ fn build_audio_labels_repeats_name_once_per_process_id() {
 }
 
 #[test]
-fn build_audio_labels_contributes_nothing_for_a_registered_but_inactive_source() {
-    // Empty process_ids (registered but not currently running) spawns no
-    // capture task in session::start_capture, so it must contribute no
-    // label either -- otherwise a later source's label would land on the
+fn build_audio_labels_gives_a_registered_but_inactive_source_one_track() {
+    // Empty process_ids (registered but not playing audio yet) gets one
+    // track, recorded once the app starts (session::app_tracks) -- its
+    // label must be there too, or a later source's label would land on the
     // wrong track.
     let labels = build_audio_labels(
         &[mic()],
@@ -79,7 +79,7 @@ fn build_audio_labels_contributes_nothing_for_a_registered_but_inactive_source()
     );
     assert_eq!(
         labels.iter().map(ToString::to_string).collect::<Vec<_>>(),
-        vec!["🎙 Mic", "Live App"]
+        vec!["🎙 Mic", "Idle App", "Live App"]
     );
 }
 

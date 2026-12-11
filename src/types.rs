@@ -180,7 +180,7 @@ pub struct AppAudioSource {
     /// task AND its own recording track at recording start (see
     /// `session::start_capture`'s per-app spawn loop, and
     /// `actions::build_audio_labels`'s doc comment for why anything deriving
-    /// per-track state from this list must expand by `process_ids.len()`,
+    /// per-track state from this list must expand by `session::app_tracks`,
     /// not treat one `AppAudioSource` as one track) -- genuinely mixing
     /// separately captured PCM streams into one track would need a real-time
     /// mixer this doesn't have, so multiple processes stay as separate
@@ -188,8 +188,8 @@ pub struct AppAudioSource {
     ///
     /// Empty for a `Config::registered_app_audio` entry that isn't
     /// currently running: still shown (greyed, see `render_audio_popup`)
-    /// so its pinned volume is visible, but nothing to actually spawn a
-    /// capture task for.
+    /// so its pinned volume is visible. A recording gives it one track,
+    /// silent until the app plays audio (`run_app_audio_once_started`).
     pub process_ids: Vec<u32>,
     /// e.g. "Discord.exe" -- used as the stable key for
     /// `Config::audio_device_gain` (prefixed `"app:"`) and for
