@@ -14,8 +14,8 @@ path = "src/main.rs"
 
 [dependencies]
 tokio = { version = "1", features = ["full"] }
-eframe = "0.37"
-egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
+eframe = "0.38"
+egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
 serde = { version = "1", features = ["derive"] }
 toml = "1.1"
 tracing = "0.1"
@@ -45,7 +45,7 @@ self-replace = "1"
 # The default "libappindicator" feature is the Linux tray backend; off, the
 # lockfile stays free of its GTK3 bindings (unmaintained, so `cargo audit`
 # would flag them) -- the Windows backend needs no feature.
-tray-icon = { version = "0.26", default-features = false }
+tray-icon = { version = "0.28", default-features = false }
 # The dashboard's HWND, for its taskbar button's badge (already a dependency
 # of eframe's).
 raw-window-handle = "0.6"
