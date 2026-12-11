@@ -23,7 +23,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 thiserror = "2"
 dirs = "7"
 rfd = "0.18"
-windows-core = "0.62"
+windows-core = "0.101"
 chrono = "0.4"
 semver = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
