@@ -954,6 +954,22 @@ fn recording_naming_fields_round_trip_toml_with_non_default_values() {
 }
 
 #[test]
+fn last_source_round_trips_toml_and_defaults_to_none() {
+    let original = Config {
+        last_source: Some(LastSource {
+            exe_name: "r5apex_dx12.exe".into(),
+            display: String::new(),
+        }),
+        ..Config::default()
+    };
+    let text = toml::to_string_pretty(&original).unwrap();
+    let parsed: Config = toml::from_str(&text).unwrap();
+    assert_eq!(parsed.last_source, original.last_source);
+    let old: Config = toml::from_str("language = \"en\"").unwrap();
+    assert_eq!(old.last_source, None);
+}
+
+#[test]
 fn encode_config_new_fields_round_trip_toml() {
     let mut original = Config::default();
     original.encode.resolution_mode = ResolutionKind::Custom;

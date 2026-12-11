@@ -152,6 +152,7 @@ pub(super) struct RecordingChecks {
     measured: Option<(u64, Duration)>,
     mics_checked: bool,
     low_space_said: bool,
+    video_lost_said: bool,
 }
 
 impl App {
@@ -174,8 +175,10 @@ impl App {
             && checks
                 .measured
                 .is_none_or(|(_, at)| elapsed >= at + MEASURE_EVERY);
-        if measure_due && let Ok(meta) = std::fs::metadata(&active.output_path) {
-            let rate = meta.len() / elapsed.as_secs().max(1);
+        // The size the disk probe read off the dashboard's thread (see
+        // `FreeSpaceCache`), at most a second old.
+        if measure_due && let Some(len) = self.free_space.file_bytes_of(&active.output_path) {
+            let rate = len / elapsed.as_secs().max(1);
             checks.measured = (rate > 0).then_some((rate, elapsed));
         }
 
@@ -193,6 +196,13 @@ impl App {
                 self.notices.push(message.clone());
                 say.push(message);
             }
+        }
+        // Said as it happens, not only once stopped: a capture that never
+        // opened (a window Windows won't capture) left "● Recording" on
+        // screen over a recording with no picture.
+        if !checks.video_lost_said && active.is_video_lost() {
+            checks.video_lost_said = true;
+            say.push(s.toast_video_lost.to_owned());
         }
         if !self.recording_checks.low_space_said
             && let Some(left) = self.recording_time_left()

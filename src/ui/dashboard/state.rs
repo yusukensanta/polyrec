@@ -34,16 +34,51 @@ pub(super) enum SelfUpdateState {
     Failed(String),
 }
 
-/// Free space on `config.output_dir`'s volume, refreshed periodically (see
-/// `refresh_free_space`) rather than on every frame -- `GetDiskFreeSpaceExW`
-/// is fast, but there's no reason to make a syscall 30-60+ times a second for
-/// a number that only meaningfully changes over seconds, same reasoning as
-/// the recording loop's own `DiskSpaceGuard`.
+/// Free space on `config.output_dir`'s volume, and the running recording's
+/// size, refreshed periodically (see `refresh_free_space`) rather than on
+/// every frame -- and asked off the dashboard's thread: on a network or USB
+/// drive that stopped answering, either call can take seconds, which froze
+/// the whole dashboard (and the hotkeys it polls) every time.
 #[derive(Default)]
 pub(super) struct FreeSpaceCache {
     pub bytes: Option<u64>,
     pub checked_at: Option<Instant>,
     pub checked_dir: Option<PathBuf>,
+    /// The size of the file last asked about (the running recording).
+    pub file_bytes: Option<(PathBuf, u64)>,
+    /// The probe under way, if any: one at a time, so a drive that hangs
+    /// doesn't pile up threads.
+    pub pending: Option<std::sync::mpsc::Receiver<DiskProbe>>,
+}
+
+impl FreeSpaceCache {
+    /// The size `file` had at the last probe, if it was the file asked about.
+    pub fn file_bytes_of(&self, file: &std::path::Path) -> Option<u64> {
+        self.file_bytes
+            .as_ref()
+            .filter(|(path, _)| path == file)
+            .map(|&(_, bytes)| bytes)
+    }
+}
+
+/// What one disk probe found -- see `FreeSpaceCache`.
+pub(super) struct DiskProbe {
+    pub dir: PathBuf,
+    pub free: Option<u64>,
+    pub file: Option<(PathBuf, u64)>,
+}
+
+impl DiskProbe {
+    /// Free space on `dir`'s volume and the size of `file`, asked of the
+    /// filesystem (blocking: run it off the dashboard's thread).
+    pub fn run(dir: PathBuf, file: Option<PathBuf>) -> Self {
+        let free = crate::disk_space::free_bytes(&dir).ok();
+        let file = file.and_then(|path| {
+            let len = std::fs::metadata(&path).ok()?.len();
+            Some((path, len))
+        });
+        Self { dir, free, file }
+    }
 }
 
 /// The recording status lines' slow parts, refreshed only when the elapsed

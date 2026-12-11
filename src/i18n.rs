@@ -414,6 +414,11 @@ strings! {
     toast_low_space_template:
         "Recording drive almost full: {left} left",
         "録画先の空き容量が残りわずかです（{left}）";
+    /// Toast while recording as soon as the video source is lost (window
+    /// closed, display gone, or capture failed or never started).
+    toast_video_lost:
+        "⚠ No picture: the window or display can't be captured any more. Stop and pick another source.",
+        "⚠ 映像がありません：ウィンドウまたはディスプレイをキャプチャできなくなりました。停止して別のソースを選んでください。";
     /// Notice (and toast) when a microphone has given no sound at all 10 s
     /// into a recording; "{mics}" lists them.
     notice_silent_microphones_template:

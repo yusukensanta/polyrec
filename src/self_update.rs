@@ -103,7 +103,10 @@ fn is_github_host(host: &str) -> bool {
 fn http_client() -> Result<reqwest::Client, AppError> {
     reqwest::Client::builder()
         .user_agent(concat!("polyrec-self-update/", env!("CARGO_PKG_VERSION")))
-        .timeout(std::time::Duration::from_secs(60))
+        // A stall limit, not a total one: 60 s in all failed a ~30 MB
+        // download on a link under ~0.5 MB/s, though data kept coming.
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .read_timeout(std::time::Duration::from_secs(30))
         .https_only(true)
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= 10 {
