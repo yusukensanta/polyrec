@@ -89,7 +89,7 @@ fn candidate_stems(
 ) -> impl Iterator<Item = String> {
     match naming {
         RecordingNaming::ProcessName => {
-            let finish_stamp = chrono::Local::now().format("%Y-%m-%d-%H-%M-%S");
+            let finish_stamp = file_stamp(local_time(std::time::SystemTime::now()));
             numbered_stems(format!("{process_app_name}_{finish_stamp}"), None)
         }
         RecordingNaming::CustomPrefix(prefix) => {
@@ -124,15 +124,30 @@ pub fn reserve_finished_recording_path(
     reserve_first(dir, candidate_stems(naming, process_app_name, dir))
 }
 
+/// `at` on this PC's clock (its time zone), for a file name. A time jiff
+/// can't hold (far outside years -9999..=9999) reads as the Unix epoch
+/// rather than failing a recording's save.
+pub fn local_time(at: std::time::SystemTime) -> jiff::civil::DateTime {
+    jiff::Timestamp::try_from(at)
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .datetime()
+}
+
+/// `at` as file names carry it: `2026-07-17-14-18-11`.
+pub fn file_stamp(at: jiff::civil::DateTime) -> String {
+    at.strftime("%Y-%m-%d-%H-%M-%S").to_string()
+}
+
 /// Claims a name, as `reserve_finished_recording_path` does, for a
 /// recording recovered after it was cut off (see `session::recovery`):
 /// `<app>_<when it started>_recovered`, numbered if that's taken.
 pub fn reserve_recovered_recording_path(
     app_name: &str,
-    started: chrono::DateTime<chrono::Local>,
+    started: jiff::civil::DateTime,
     dir: &Path,
 ) -> std::io::Result<PathBuf> {
-    let stamp = started.format("%Y-%m-%d-%H-%M-%S");
+    let stamp = file_stamp(started);
     reserve_first(
         dir,
         numbered_stems(format!("{app_name}_{stamp}_recovered"), None),

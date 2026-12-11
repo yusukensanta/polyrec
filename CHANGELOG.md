@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Dependencies updated to their latest compatible versions, including replacements for three yanked releases (serde 1.0.229, pin-project-lite, owned_ttf_parser). Dates in file names now come from jiff instead of chrono, which is no longer maintained (RUSTSEC-2026-0543); names look the same.
+
 ## [v0.5.175] - 2026-12-12
 
 ### Added

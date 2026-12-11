@@ -683,8 +683,10 @@ impl App {
     fn start_export(&mut self, path: &std::path::Path, track_groups: &[(TrackLabel, Vec<usize>)]) {
         let default_dir = default_export_dir(&self.config.output_dir);
         let _ = std::fs::create_dir_all(&default_dir);
-        let default_name =
-            default_export_file_name(&self.last_recording.app_name, chrono::Local::now());
+        let default_name = default_export_file_name(
+            &self.last_recording.app_name,
+            crate::recording_naming::local_time(std::time::SystemTime::now()),
+        );
         if let Some(dest) = rfd::FileDialog::new()
             .add_filter(self.config.lang().strings().mp4_file_type, &["mp4"])
             .set_directory(&default_dir)
@@ -1096,13 +1098,13 @@ fn default_export_dir(output_dir: &std::path::Path) -> PathBuf {
 /// just stamped with the export moment rather than the recording's finish
 /// time, so an exported file reads as "the same thing, exported" instead of
 /// a differently-shaped name.
-fn default_export_file_name(app_name: &str, now: chrono::DateTime<chrono::Local>) -> String {
+fn default_export_file_name(app_name: &str, now: jiff::civil::DateTime) -> String {
     let name = if app_name.is_empty() {
         "recording"
     } else {
         app_name
     };
-    format!("{name}_{}.mp4", now.format("%Y-%m-%d-%H-%M-%S"))
+    format!("{name}_{}.mp4", crate::recording_naming::file_stamp(now))
 }
 
 #[cfg(test)]
@@ -1238,7 +1240,6 @@ mod folder_row_tests {
 #[cfg(test)]
 mod default_export_tests {
     use super::*;
-    use chrono::TimeZone;
 
     #[test]
     fn default_export_dir_is_polyrec_exported_under_output_dir() {
@@ -1251,9 +1252,7 @@ mod default_export_tests {
 
     #[test]
     fn default_export_file_name_matches_recording_naming_convention() {
-        let now = chrono::Local
-            .with_ymd_and_hms(2026, 7, 17, 14, 18, 11)
-            .unwrap();
+        let now = jiff::civil::date(2026, 7, 17).at(14, 18, 11, 0);
         assert_eq!(
             default_export_file_name("DeadByDaylight-Win64-Shipping", now),
             "DeadByDaylight-Win64-Shipping_2026-07-17-14-18-11.mp4"
@@ -1262,9 +1261,7 @@ mod default_export_tests {
 
     #[test]
     fn default_export_file_name_falls_back_to_recording_when_app_name_empty() {
-        let now = chrono::Local
-            .with_ymd_and_hms(2026, 7, 17, 14, 18, 11)
-            .unwrap();
+        let now = jiff::civil::date(2026, 7, 17).at(14, 18, 11, 0);
         assert_eq!(
             default_export_file_name("", now),
             "recording_2026-07-17-14-18-11.mp4"
