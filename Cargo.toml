@@ -51,7 +51,7 @@ tray-icon = { version = "0.28", default-features = false }
 raw-window-handle = "0.6"
 
 [dependencies.windows]
-version = "0.62"
+version = "0.101"
 features = [
     "Win32_Foundation",
     "Win32_System_Registry",
