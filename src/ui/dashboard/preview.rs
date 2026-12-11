@@ -186,7 +186,7 @@ impl App {
         let preview = &self.preview;
         match &preview.texture {
             Some(texture) => {
-                let [w, h] = texture.size().map(|v| v as f32);
+                let [w, h] = texture.resolution().map(|v| v as f32);
                 let width = ui.available_width().min(PREVIEW_MAX_HEIGHT * w / h);
                 ui.add_space(SPACE_NORMAL);
                 ui.add(

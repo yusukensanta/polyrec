@@ -92,7 +92,7 @@ impl Tray {
         let (tx, actions) = mpsc::channel();
         let wake = std::sync::Arc::new(wake);
         let (menu_tx, menu_wake) = (tx.clone(), wake.clone());
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
             let action = match event.id.as_ref() {
                 MENU_WINDOW => TrayAction::ToggleWindow,
                 MENU_RECORD => TrayAction::StartStop,
@@ -101,7 +101,7 @@ impl Tray {
             };
             let _ = menu_tx.send(action);
             menu_wake();
-        }));
+        })));
         TrayIconEvent::set_event_handler(Some(move |event| {
             if is_left_click(&event) {
                 let _ = tx.send(TrayAction::Show);
