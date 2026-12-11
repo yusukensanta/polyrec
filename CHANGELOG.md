@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.5.174] - 2026-12-11
+
 ### Changed
 
 - Updated the UI toolkit (egui/eframe 0.38) and the tray icon library (tray-icon 0.28).
