@@ -1,9 +1,11 @@
 pub mod audio;
+pub mod black_watch;
 pub mod device;
 pub mod first_seconds;
 pub mod frame_pool;
 pub mod frame_rate;
 pub mod pacer;
+pub mod reopen;
 pub mod video;
 
 use crate::session::clock::RecordingClock;
@@ -23,6 +25,9 @@ pub struct CaptureControl {
     pause: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     lost: Arc<Mutex<LostSources>>,
+    /// The picture has been completely black for a while -- see
+    /// `black_watch`.
+    black: Arc<AtomicBool>,
 }
 
 /// What a recording lost before it was stopped: its video source (the window
@@ -46,7 +51,19 @@ impl CaptureControl {
             pause: Arc::new(AtomicBool::new(false)),
             stop: Arc::new(AtomicBool::new(false)),
             lost: Arc::new(Mutex::new(LostSources::default())),
+            black: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Notes that the picture has stayed completely black -- see
+    /// `black_watch`.
+    pub fn picture_black(&self) {
+        self.black.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether `picture_black` was noted.
+    pub fn is_picture_black(&self) -> bool {
+        self.black.load(Ordering::Relaxed)
     }
 
     /// Notes that the video source went away -- see `LostSources`.

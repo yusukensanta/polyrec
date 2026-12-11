@@ -85,10 +85,12 @@ struct Writing {
     parameter_sets: Vec<Vec<u8>>,
 }
 
-fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
-    shared
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+/// Locks `m` even when a thread panicked while holding it. A panic in one
+/// sample callback used to poison the lock, and every later call (Finalize
+/// included) panicked on `unwrap()` too: the whole recording was lost
+/// instead of only the panicking call failing.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn failed(what: impl std::fmt::Display) -> windows::core::Error {
@@ -335,7 +337,7 @@ struct Fmp4Sink {
 impl Fmp4Sink {
     /// Tells every stream `event`, then asks for a sample if `request`.
     fn tell_streams(&self, event: MF_EVENT_TYPE, request: bool) -> Result<()> {
-        for stream in self.streams.lock().unwrap().iter() {
+        for stream in lock(&self.streams).iter() {
             stream.queue_event(event)?;
             if request {
                 stream.queue_event(MEStreamSinkRequestSample)?;
@@ -360,7 +362,7 @@ impl IMFMediaSink_Impl for Fmp4Sink_Impl {
 
     fn AddStreamSink(&self, id: u32, media_type: Ref<IMFMediaType>) -> Result<IMFStreamSink> {
         self.check_running()?;
-        let mut streams = self.streams.lock().unwrap();
+        let mut streams = lock(&self.streams);
         if streams.iter().any(|s| s.id == id) {
             return Err(MF_E_STREAMSINK_EXISTS.into());
         }
@@ -396,19 +398,19 @@ impl IMFMediaSink_Impl for Fmp4Sink_Impl {
 
     fn GetStreamSinkCount(&self) -> Result<u32> {
         self.check_running()?;
-        Ok(self.streams.lock().unwrap().len() as u32)
+        Ok(lock(&self.streams).len() as u32)
     }
 
     fn GetStreamSinkByIndex(&self, index: u32) -> Result<IMFStreamSink> {
         self.check_running()?;
-        let streams = self.streams.lock().unwrap();
+        let streams = lock(&self.streams);
         let stream = streams.get(index as usize).ok_or(MF_E_INVALIDINDEX)?;
         Ok(stream.to_interface())
     }
 
     fn GetStreamSinkById(&self, id: u32) -> Result<IMFStreamSink> {
         self.check_running()?;
-        let streams = self.streams.lock().unwrap();
+        let streams = lock(&self.streams);
         let stream = streams
             .iter()
             .find(|s| s.id == id)
@@ -419,7 +421,7 @@ impl IMFMediaSink_Impl for Fmp4Sink_Impl {
     fn SetPresentationClock(&self, clock: Ref<IMFPresentationClock>) -> Result<()> {
         self.check_running()?;
         let me: IMFClockStateSink = self.to_interface();
-        let mut current = self.clock.lock().unwrap();
+        let mut current = lock(&self.clock);
         unsafe {
             if let Some(old) = current.as_ref() {
                 old.RemoveClockStateSink(&me)?;
@@ -434,11 +436,7 @@ impl IMFMediaSink_Impl for Fmp4Sink_Impl {
 
     fn GetPresentationClock(&self) -> Result<IMFPresentationClock> {
         self.check_running()?;
-        self.clock
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or(MF_E_NO_CLOCK.into())
+        lock(&self.clock).clone().ok_or(MF_E_NO_CLOCK.into())
     }
 
     fn Shutdown(&self) -> Result<()> {
@@ -452,10 +450,10 @@ impl IMFMediaSink_Impl for Fmp4Sink_Impl {
         shared.writing = None;
         shared.file = None;
         drop(shared);
-        for stream in self.streams.lock().unwrap().drain(..) {
+        for stream in lock(&self.streams).drain(..) {
             stream.shut_down();
         }
-        if let Some(clock) = self.clock.lock().unwrap().take() {
+        if let Some(clock) = lock(&self.clock).take() {
             let me: IMFClockStateSink = self.to_interface();
             let _ = unsafe { clock.RemoveClockStateSink(&me) };
         }
@@ -525,11 +523,11 @@ impl Fmp4Stream {
 
     fn shut_down(&self) {
         let _ = unsafe { self.queue.Shutdown() };
-        self.sink.lock().unwrap().take();
+        lock(&self.sink).take();
     }
 
     fn check_running(&self) -> Result<()> {
-        if self.sink.lock().unwrap().is_none() {
+        if lock(&self.sink).is_none() {
             return Err(MF_E_SHUTDOWN.into());
         }
         Ok(())
@@ -562,11 +560,7 @@ impl IMFMediaEventGenerator_Impl for Fmp4Stream_Impl {
 
 impl IMFStreamSink_Impl for Fmp4Stream_Impl {
     fn GetMediaSink(&self) -> Result<IMFMediaSink> {
-        self.sink
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or(MF_E_SHUTDOWN.into())
+        lock(&self.sink).clone().ok_or(MF_E_SHUTDOWN.into())
     }
 
     fn GetIdentifier(&self) -> Result<u32> {
@@ -646,11 +640,11 @@ impl IMFMediaTypeHandler_Impl for Fmp4Stream_Impl {
     }
 
     fn GetMediaTypeCount(&self) -> Result<u32> {
-        Ok(u32::from(self.media_type.lock().unwrap().is_some()))
+        Ok(u32::from(lock(&self.media_type).is_some()))
     }
 
     fn GetMediaTypeByIndex(&self, index: u32) -> Result<IMFMediaType> {
-        match (index, self.media_type.lock().unwrap().clone()) {
+        match (index, lock(&self.media_type).clone()) {
             (0, Some(media_type)) => Ok(media_type),
             _ => Err(MF_E_NO_MORE_TYPES.into()),
         }
@@ -667,14 +661,12 @@ impl IMFMediaTypeHandler_Impl for Fmp4Stream_Impl {
         }
         let kind = Kind::updated(shared.kinds[self.index].as_ref(), kind);
         shared.kinds[self.index] = Some(kind);
-        *self.media_type.lock().unwrap() = Some(media_type.clone());
+        *lock(&self.media_type) = Some(media_type.clone());
         Ok(())
     }
 
     fn GetCurrentMediaType(&self) -> Result<IMFMediaType> {
-        self.media_type
-            .lock()
-            .unwrap()
+        lock(&self.media_type)
             .clone()
             .ok_or(MF_E_NOT_INITIALIZED.into())
     }
@@ -688,6 +680,20 @@ impl IMFMediaTypeHandler_Impl for Fmp4Stream_Impl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lock_survives_a_poisoned_mutex() {
+        let m = Arc::new(Mutex::new(1));
+        let m2 = Arc::clone(&m);
+        let _ = std::thread::spawn(move || {
+            let _g = m2.lock().unwrap();
+            panic!("poison it");
+        })
+        .join();
+        assert!(m.is_poisoned());
+        *lock(&m) += 1;
+        assert_eq!(*lock(&m), 2);
+    }
 
     fn video(width: u16, height: u16, header: Option<Vec<u8>>) -> Kind {
         Kind::Video {

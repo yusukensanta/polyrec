@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A notice when the recorded picture has been completely black for 10 seconds (protected video, or a game in exclusive full-screen).
+- A notice, once per file, for cut-off recordings PolyRec couldn't recover, saying where they are.
+
+### Fixed
+
+- Pressing the start/stop hotkey again right after Stop no longer says "Recording didn't start": the new recording starts as soon as the last one is saved. Pressing it once more takes that start back.
+- The start/stop hotkey no longer tries to record the desktop or taskbar when one of them is in front (Windows can't capture them).
+- The dashboard no longer freezes for a moment after Stop on a long recording: the saved file's audio tracks are counted in the background.
+- With no Videos folder known, recordings go to %USERPROFILE%\Videos instead of the working folder (System32 when PolyRec starts with Windows); a relative output folder in config.toml is replaced the same way.
+- A failure inside the recording file writer no longer makes the rest of the save fail with it.
+- An app picked under Applications that wasn't playing audio when the recording started (Discord before joining a call, a game launched after Record) is now recorded from the moment it starts playing; its track is silent until then. It used to get no track at all.
+- After a graphics driver reset (or another capture failure) partway through a recording, the picture comes back: the capture is opened again on a new graphics device, up to 3 tries. The rest of the recording used to be black.
+
 ## [v0.5.174] - 2026-12-11
 
 ### Changed

@@ -3,7 +3,9 @@ mod pipeline;
 pub mod recovery;
 pub mod state;
 
-pub use pipeline::{CaptureInputs, FpsSupport, estimated_bytes_per_sec, probe_fps_support};
+pub use pipeline::{
+    CaptureInputs, FpsSupport, app_tracks, estimated_bytes_per_sec, probe_fps_support,
+};
 
 use crate::capture::frame_rate::LiveFps;
 use crate::config::{BitrateMode, Codec, EncodeConfig, EncoderMode, ResolutionMode};
@@ -111,6 +113,12 @@ impl ActiveCapture {
     /// Whether the video source has gone away -- see `lost_sources`.
     pub fn is_video_lost(&self) -> bool {
         self.pipeline.ctrl.is_video_lost()
+    }
+
+    /// Whether the picture has stayed completely black -- see
+    /// `capture::black_watch`.
+    pub fn is_picture_black(&self) -> bool {
+        self.pipeline.ctrl.is_picture_black()
     }
 
     /// True once the recorder actor has exited on its own (e.g. its

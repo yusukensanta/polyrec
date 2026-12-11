@@ -981,3 +981,49 @@ fn encode_config_new_fields_round_trip_toml() {
     let parsed: Config = toml::from_str(&text).unwrap();
     assert_eq!(parsed.encode, original.encode);
 }
+
+#[test]
+fn output_dir_fallback_is_never_relative() {
+    let abs = |s: &str| PathBuf::from(s);
+    assert_eq!(
+        output_dir_from(Some(abs(r"D:\Vids")), Some(abs(r"C:\Users\a")), None),
+        abs(r"D:\Vids")
+    );
+    assert_eq!(
+        output_dir_from(None, Some(abs(r"C:\Users\a")), None),
+        abs(r"C:\Users\a\Videos")
+    );
+    assert_eq!(
+        output_dir_from(Some(abs("rel")), None, Some(abs(r"C:\L"))),
+        abs(r"C:\L\PolyRec\Recordings")
+    );
+    assert!(output_dir_from(None, None, None).is_absolute());
+    assert!(default_output_dir().is_absolute());
+}
+
+#[test]
+fn relative_output_dir_in_file_is_replaced_on_load() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, "output_dir = \".\"\n").unwrap();
+    let (config, trouble) = Config::load_or_set_aside_at(&path);
+    assert!(trouble.is_none());
+    assert!(config.output_dir.is_absolute());
+}
+
+#[test]
+fn noted_leftovers_round_trip_toml_and_default_to_empty() {
+    let original = Config {
+        noted_leftovers: vec!["game_recording_1.tmp.mp4".into()],
+        last_source: Some(LastSource {
+            exe_name: "game.exe".into(),
+            display: String::new(),
+        }),
+        ..Config::default()
+    };
+    let text = toml::to_string_pretty(&original).unwrap();
+    let parsed: Config = toml::from_str(&text).unwrap();
+    assert_eq!(parsed.noted_leftovers, original.noted_leftovers);
+    let old: Config = toml::from_str("language = \"en\"").unwrap();
+    assert!(old.noted_leftovers.is_empty());
+}

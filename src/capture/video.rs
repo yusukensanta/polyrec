@@ -1,9 +1,11 @@
 use crate::capture::CaptureControl;
+use crate::capture::black_watch::BlackWatch;
 use crate::capture::device::D3dDevice;
 use crate::capture::first_seconds::FirstSeconds;
 use crate::capture::frame_pool::{FrameBuf, FramePool};
 use crate::capture::frame_rate::{FrameRateLimiter, LiveFps};
 use crate::capture::pacer::{FramePacer, Step};
+use crate::capture::reopen::{AfterFailure, Reopen};
 use crate::encode::gpu::GpuFrames;
 use crate::error::{AppError, ResultExt};
 use crate::types::{CaptureKind, FrameData, VideoFrame};
@@ -707,7 +709,7 @@ pub async fn run_video_capture(
     // the start, or it's one Windows won't capture, such as the desktop
     // itself) is a lost source like one lost later: the recording runs on
     // with no picture, and the dashboard says so at once.
-    let res = CaptureResources::open(
+    let mut res = CaptureResources::open(
         target,
         capture_size,
         show_border,
@@ -736,6 +738,10 @@ pub async fn run_video_capture(
     let mut pacer = FramePacer::new(fps.get(), opened);
     let mut first_seconds = FirstSeconds::new(opened);
     let sizes = (capture_size, output_size);
+    // Frames kept on the GPU share the encoder's device: when that's lost
+    // the encoder is too, and a new capture device wouldn't help.
+    let reopenable = gpu.is_none();
+    let mut reopen = Reopen::default();
     let mut output = match gpu {
         Some(frames) => FrameOutput::Gpu {
             frames,
@@ -747,6 +753,7 @@ pub async fn run_video_capture(
             pending: [None, None],
             frame_counter: 0,
             newest_slot: None,
+            black: BlackWatch::default(),
         },
     };
     // Once the source is gone, the video goes on to the end of the recording
@@ -758,6 +765,29 @@ pub async fn run_video_capture(
     loop {
         if ctrl.is_stopped() {
             break;
+        }
+        if gone == Some(SourceGone::Failed) && reopen.due(std::time::Instant::now()) {
+            match CaptureResources::open(
+                target,
+                capture_size,
+                show_border,
+                hide_cursor,
+                update_interval_for(asked_fps),
+                None,
+            ) {
+                Ok(reopened) => {
+                    tracing::info!(
+                        "video capture opened again (try {}), {:?} into the recording",
+                        reopen.tries(),
+                        ctrl.clock.elapsed()
+                    );
+                    reopen.succeeded();
+                    std::mem::replace(&mut res, reopened).close();
+                    output.restart();
+                    gone = None;
+                }
+                Err(e) => after_capture_failed(&mut reopen, true, &e, &ctrl),
+            }
         }
         if let Some(summary) =
             first_seconds.note(ctrl.clock.elapsed(), &pacer.stats(), res.gpu_waits())
@@ -799,7 +829,7 @@ pub async fn run_video_capture(
             },
         };
         let sent = match step {
-            Step::Record(frame, pts) => output.on_frame(&res, &frame, pts, &tx, sizes).await,
+            Step::Record(frame, pts) => output.on_frame(&res, &frame, pts, &tx, sizes, &ctrl).await,
             Step::Repeat(now) if gone == Some(SourceGone::Failed) => {
                 Ok(output.black(now, &tx, sizes).await)
             }
@@ -807,9 +837,13 @@ pub async fn run_video_capture(
             Step::Wait => Ok(true),
         };
         let sent = sent.unwrap_or_else(|e| {
-            tracing::error!("video capture failed ({e}); the rest of the video is black");
-            ctrl.video_source_lost();
             gone = Some(SourceGone::Failed);
+            if reopenable {
+                after_capture_failed(&mut reopen, false, &e, &ctrl);
+            } else {
+                tracing::error!("video capture failed ({e}); the rest of the video is black");
+                ctrl.video_source_lost();
+            }
             true
         });
         if !sent {
@@ -838,6 +872,23 @@ pub async fn run_video_capture(
     Ok(())
 }
 
+/// The capture failed (or, `is_retry`, opening it again did): plans the
+/// next try -- black frames meanwhile -- or, out of tries, gives the video
+/// up as lost. See `capture::reopen`.
+fn after_capture_failed(reopen: &mut Reopen, is_retry: bool, e: &AppError, ctrl: &CaptureControl) {
+    let now = std::time::Instant::now();
+    match reopen.failed(now, is_retry) {
+        AfterFailure::RetryAt(at) => tracing::warn!(
+            "video capture failed ({e}); black until it's opened again, trying in {:?}",
+            at - now
+        ),
+        AfterFailure::GiveUp => {
+            tracing::error!("video capture failed ({e}); the rest of the video is black");
+            ctrl.video_source_lost();
+        }
+    }
+}
+
 /// How `run_video_capture` turns captured frames into `VideoFrame`s.
 enum FrameOutput {
     /// Read back into system memory and scaled to the output size on the
@@ -853,6 +904,9 @@ enum FrameOutput {
         frame_counter: u64,
         /// The slot holding the newest frame, if one has come yet.
         newest_slot: Option<usize>,
+        /// Whether the picture stays black -- see `black_watch`. Frames
+        /// kept on the GPU aren't looked at.
+        black: BlackWatch,
     },
     /// Copied into a texture of its own each and sent as that -- see
     /// `encode::gpu`.
@@ -881,6 +935,22 @@ enum SourceGone {
 type FrameSizes = ((u32, u32), (u32, u32));
 
 impl FrameOutput {
+    /// The capture was opened again on new staging textures: nothing in the
+    /// old ones is waiting to be read back any more.
+    fn restart(&mut self) {
+        if let Self::Cpu {
+            pending,
+            frame_counter,
+            newest_slot,
+            ..
+        } = self
+        {
+            *pending = [None, None];
+            *frame_counter = 0;
+            *newest_slot = None;
+        }
+    }
+
     /// Handles a newly captured frame, admitted as the frame at `pts`.
     /// `Ok(false)` once the receiver is gone.
     async fn on_frame(
@@ -890,6 +960,7 @@ impl FrameOutput {
         pts: std::time::Duration,
         tx: &mpsc::Sender<VideoFrame>,
         (capture_size, output_size): FrameSizes,
+        ctrl: &CaptureControl,
     ) -> Result<bool, AppError> {
         match self {
             Self::Cpu {
@@ -897,6 +968,7 @@ impl FrameOutput {
                 pending,
                 frame_counter,
                 newest_slot,
+                black,
             } => {
                 let (write_idx, read_idx) = ping_pong_indices(*frame_counter);
                 *frame_counter += 1;
@@ -917,6 +989,13 @@ impl FrameOutput {
                 // has already caught up.
                 if let Some(pts) = pending[read_idx].take() {
                     let pixel_data = unsafe { res.read_back(read_idx, true, pool)? };
+                    if black.note(&pixel_data, capture_size.0, capture_size.1, pts) {
+                        tracing::warn!(
+                            "the captured picture has been completely black for {:?} (protected video, or a game in exclusive full-screen?)",
+                            crate::capture::black_watch::BLACK_FOR
+                        );
+                        ctrl.picture_black();
+                    }
                     return Ok(send_frame(tx, pts, pixel_data, capture_size, output_size).await);
                 }
                 Ok(true)

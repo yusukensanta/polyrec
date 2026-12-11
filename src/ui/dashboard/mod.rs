@@ -120,7 +120,7 @@ pub struct App {
     /// the registry at start and after each change (`autostart`).
     starts_with_windows: bool,
     /// The recordings cut off last time, once saved -- see `start_recovery`.
-    recovery_rx: Option<mpsc::Receiver<Vec<std::path::PathBuf>>>,
+    recovery_rx: Option<mpsc::Receiver<crate::session::recovery::Recovery>>,
     /// A real error, shown as a modal (a recording that couldn't start or
     /// finalize, a config that couldn't be saved) — cleared by the "Close"
     /// button in its popup. Things worth knowing that don't stop anything go
@@ -399,8 +399,11 @@ impl App {
 /// Saves the recordings cut off last time -- PolyRec killed, a crash, a
 /// power cut -- in `output_dir`'s `polyrec` folder (see
 /// `session::recovery`), on a thread of its own: each is remuxed, which
-/// takes a while for a long one. The receiver gets what they're saved as.
-fn start_recovery(output_dir: &std::path::Path) -> Option<mpsc::Receiver<Vec<std::path::PathBuf>>> {
+/// takes a while for a long one. The receiver gets what they're saved as,
+/// and those that couldn't be.
+fn start_recovery(
+    output_dir: &std::path::Path,
+) -> Option<mpsc::Receiver<crate::session::recovery::Recovery>> {
     let dir = output_dir.join("polyrec");
     // Only those begun before now: one begun from here on is being written.
     let before = std::time::SystemTime::now();
@@ -408,9 +411,7 @@ fn start_recovery(output_dir: &std::path::Path) -> Option<mpsc::Receiver<Vec<std
     std::thread::Builder::new()
         .name("recovery".into())
         .spawn(move || {
-            let _ = tx.send(crate::session::recovery::recover_cut_off_recordings(
-                &dir, before,
-            ));
+            let _ = tx.send(crate::session::recovery::recover_and_report(&dir, before));
         })
         .inspect_err(|e| tracing::warn!("couldn't look for recordings to recover: {e}"))
         .ok()?;

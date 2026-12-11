@@ -113,6 +113,10 @@ pub struct Config {
     /// is started again. Every start used to begin with nothing selected
     /// and REC disabled. `None` until a source is first picked.
     pub last_source: Option<LastSource>,
+    /// File names of cut-off recordings PolyRec couldn't recover (see
+    /// `session::recovery::Recovery::left`) that the user was already told
+    /// about: each is reported once, not at every start.
+    pub noted_leftovers: Vec<String>,
 }
 
 /// What `Config::last_source` knows a source by: handles change with every
@@ -367,11 +371,31 @@ pub const AUDIO_GAIN_MAX_PERCENT: i32 = 100;
 const OUTPUT_ENDPOINT: &str = "{0.0.0.";
 const INPUT_ENDPOINT: &str = "{0.0.1.";
 
+/// Where recordings go when nothing better is known: the user's Videos
+/// folder, else `%USERPROFILE%\Videos`, else PolyRec's own data folder.
+/// Never a relative path: under autostart the working directory is
+/// System32, and `.` used to put recordings there (or fail to).
+pub fn default_output_dir() -> PathBuf {
+    output_dir_from(dirs::video_dir(), dirs::home_dir(), dirs::data_local_dir())
+}
+
+fn output_dir_from(
+    videos: Option<PathBuf>,
+    home: Option<PathBuf>,
+    local_data: Option<PathBuf>,
+) -> PathBuf {
+    videos
+        .filter(|p| p.is_absolute())
+        .or_else(|| home.filter(|p| p.is_absolute()).map(|h| h.join("Videos")))
+        .or_else(|| local_data.map(|d| d.join("PolyRec").join("Recordings")))
+        .unwrap_or_else(std::env::temp_dir)
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
             saves_blocked: false,
-            output_dir: dirs::video_dir().unwrap_or_else(|| PathBuf::from(".")),
+            output_dir: default_output_dir(),
             hotkeys: HotkeyConfig::default(),
             overlay: OverlayConfig::default(),
             encode: EncodeConfig::default(),
@@ -392,6 +416,7 @@ impl Default for Config {
             use_process_name_for_recording: true,
             custom_recording_prefix: String::new(),
             last_source: None,
+            noted_leftovers: Vec::new(),
         }
     }
 }
@@ -550,6 +575,21 @@ impl Config {
         Self::load_or_set_aside_at(&Self::config_path())
     }
 
+    /// A relative `output_dir` (an old default of `.`, or a hand edit)
+    /// resolves against the working directory, which is System32 when
+    /// Windows starts PolyRec: replace it with the default folder.
+    fn absolutize_output_dir(&mut self) {
+        if !self.output_dir.is_absolute() {
+            let fixed = default_output_dir();
+            tracing::warn!(
+                "output folder {:?} is not an absolute path; using {} instead",
+                self.output_dir,
+                fixed.display()
+            );
+            self.output_dir = fixed;
+        }
+    }
+
     fn load_or_set_aside_at(path: &Path) -> (Self, Option<ConfigTrouble>) {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
@@ -565,8 +605,11 @@ impl Config {
                 return Self::left_alone(path);
             }
         };
-        let e = match toml::from_str(&text) {
-            Ok(config) => return (config, None),
+        let e = match toml::from_str::<Self>(&text) {
+            Ok(mut config) => {
+                config.absolutize_output_dir();
+                return (config, None);
+            }
             Err(e) => e,
         };
         let aside = set_aside_path(path);

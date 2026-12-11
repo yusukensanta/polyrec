@@ -152,6 +152,23 @@ fn phantom(cloaked: u32, class: &str) -> bool {
         || (cloaked != 0 && class == "Windows.UI.Core.CoreWindow")
 }
 
+/// Whether `hwnd` is part of the Windows shell -- the desktop or a taskbar --
+/// rather than an app's window. These are what's "in front" after a click on
+/// the desktop or taskbar, and Windows won't capture them: a hotkey start on
+/// one used to report "Recording" and fail 60 ms later (log, 2026-11-23).
+pub fn is_shell_window(hwnd: HWND) -> bool {
+    let mut class = [0u16; 64];
+    let len = unsafe { GetClassNameW(hwnd, &mut class) };
+    shell_class(&String::from_utf16_lossy(&class[..len.max(0) as usize]))
+}
+
+fn shell_class(class: &str) -> bool {
+    matches!(
+        class,
+        "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+    )
+}
+
 /// Builds a `CaptureSource` for an arbitrary window handle — used both by the
 /// enumeration above (for windows that already passed its visible/titled filter)
 /// and directly for a specific window the caller already knows about (e.g. the
@@ -716,6 +733,22 @@ mod tests {
         assert!(!phantom(DWM_CLOAKED_SHELL, "ApplicationFrameWindow"));
         assert!(!phantom(DWM_CLOAKED_SHELL, "Chrome_WidgetWin_1"));
         assert!(!phantom(0, "Windows.UI.Core.CoreWindow"));
+    }
+
+    /// The desktop and taskbars are never a hotkey's target; app windows are.
+    #[test]
+    fn shell_windows_are_recognised_by_class() {
+        for class in [
+            "Progman",
+            "WorkerW",
+            "Shell_TrayWnd",
+            "Shell_SecondaryTrayWnd",
+        ] {
+            assert!(shell_class(class), "{class}");
+        }
+        for class in ["Chrome_WidgetWin_1", "CabinetWClass", "UnrealWindow", ""] {
+            assert!(!shell_class(class), "{class}");
+        }
     }
 
     /// `enumerate_installed_apps` runs on tokio's blocking pool (the Audio
