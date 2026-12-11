@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Updated the UI toolkit (egui/eframe 0.38) and the tray icon library (tray-icon 0.28).
 
+### Security
+
+- Updated serde_json to 1.0.157 for security advisories RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
+
 ## [v0.5.173] - 2026-12-01
 
 ### Changed
