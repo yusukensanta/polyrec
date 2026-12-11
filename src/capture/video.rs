@@ -5,6 +5,7 @@ use crate::capture::first_seconds::FirstSeconds;
 use crate::capture::frame_pool::{FrameBuf, FramePool};
 use crate::capture::frame_rate::{FrameRateLimiter, LiveFps};
 use crate::capture::pacer::{FramePacer, Step};
+use crate::capture::reopen::{AfterFailure, Reopen};
 use crate::encode::gpu::GpuFrames;
 use crate::error::{AppError, ResultExt};
 use crate::types::{CaptureKind, FrameData, VideoFrame};
@@ -708,7 +709,7 @@ pub async fn run_video_capture(
     // the start, or it's one Windows won't capture, such as the desktop
     // itself) is a lost source like one lost later: the recording runs on
     // with no picture, and the dashboard says so at once.
-    let res = CaptureResources::open(
+    let mut res = CaptureResources::open(
         target,
         capture_size,
         show_border,
@@ -737,6 +738,10 @@ pub async fn run_video_capture(
     let mut pacer = FramePacer::new(fps.get(), opened);
     let mut first_seconds = FirstSeconds::new(opened);
     let sizes = (capture_size, output_size);
+    // Frames kept on the GPU share the encoder's device: when that's lost
+    // the encoder is too, and a new capture device wouldn't help.
+    let reopenable = gpu.is_none();
+    let mut reopen = Reopen::default();
     let mut output = match gpu {
         Some(frames) => FrameOutput::Gpu {
             frames,
@@ -760,6 +765,29 @@ pub async fn run_video_capture(
     loop {
         if ctrl.is_stopped() {
             break;
+        }
+        if gone == Some(SourceGone::Failed) && reopen.due(std::time::Instant::now()) {
+            match CaptureResources::open(
+                target,
+                capture_size,
+                show_border,
+                hide_cursor,
+                update_interval_for(asked_fps),
+                None,
+            ) {
+                Ok(reopened) => {
+                    tracing::info!(
+                        "video capture opened again (try {}), {:?} into the recording",
+                        reopen.tries(),
+                        ctrl.clock.elapsed()
+                    );
+                    reopen.succeeded();
+                    std::mem::replace(&mut res, reopened).close();
+                    output.restart();
+                    gone = None;
+                }
+                Err(e) => after_capture_failed(&mut reopen, true, &e, &ctrl),
+            }
         }
         if let Some(summary) =
             first_seconds.note(ctrl.clock.elapsed(), &pacer.stats(), res.gpu_waits())
@@ -809,9 +837,13 @@ pub async fn run_video_capture(
             Step::Wait => Ok(true),
         };
         let sent = sent.unwrap_or_else(|e| {
-            tracing::error!("video capture failed ({e}); the rest of the video is black");
-            ctrl.video_source_lost();
             gone = Some(SourceGone::Failed);
+            if reopenable {
+                after_capture_failed(&mut reopen, false, &e, &ctrl);
+            } else {
+                tracing::error!("video capture failed ({e}); the rest of the video is black");
+                ctrl.video_source_lost();
+            }
             true
         });
         if !sent {
@@ -838,6 +870,23 @@ pub async fn run_video_capture(
     res.close();
 
     Ok(())
+}
+
+/// The capture failed (or, `is_retry`, opening it again did): plans the
+/// next try -- black frames meanwhile -- or, out of tries, gives the video
+/// up as lost. See `capture::reopen`.
+fn after_capture_failed(reopen: &mut Reopen, is_retry: bool, e: &AppError, ctrl: &CaptureControl) {
+    let now = std::time::Instant::now();
+    match reopen.failed(now, is_retry) {
+        AfterFailure::RetryAt(at) => tracing::warn!(
+            "video capture failed ({e}); black until it's opened again, trying in {:?}",
+            at - now
+        ),
+        AfterFailure::GiveUp => {
+            tracing::error!("video capture failed ({e}); the rest of the video is black");
+            ctrl.video_source_lost();
+        }
+    }
 }
 
 /// How `run_video_capture` turns captured frames into `VideoFrame`s.
@@ -886,6 +935,22 @@ enum SourceGone {
 type FrameSizes = ((u32, u32), (u32, u32));
 
 impl FrameOutput {
+    /// The capture was opened again on new staging textures: nothing in the
+    /// old ones is waiting to be read back any more.
+    fn restart(&mut self) {
+        if let Self::Cpu {
+            pending,
+            frame_counter,
+            newest_slot,
+            ..
+        } = self
+        {
+            *pending = [None, None];
+            *frame_counter = 0;
+            *newest_slot = None;
+        }
+    }
+
     /// Handles a newly captured frame, admitted as the frame at `pts`.
     /// `Ok(false)` once the receiver is gone.
     async fn on_frame(

@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With no Videos folder known, recordings go to %USERPROFILE%\Videos instead of the working folder (System32 when PolyRec starts with Windows); a relative output folder in config.toml is replaced the same way.
 - A failure inside the recording file writer no longer makes the rest of the save fail with it.
 - An app picked under Applications that wasn't playing audio when the recording started (Discord before joining a call, a game launched after Record) is now recorded from the moment it starts playing; its track is silent until then. It used to get no track at all.
+- After a graphics driver reset (or another capture failure) partway through a recording, the picture comes back: the capture is opened again on a new graphics device, up to 3 tries. The rest of the recording used to be black.
 
 ## [v0.5.174] - 2026-12-11
 
