@@ -44,12 +44,20 @@ impl App {
         // Recordings cut off last time, finished off the dashboard's thread
         // (see `start_recovery`).
         if let Some(rx) = &self.recovery_rx
-            && let Ok(recovered) = rx.try_recv()
+            && let Ok(recovery) = rx.try_recv()
         {
             self.recovery_rx = None;
-            if let Some(notice) = recovered_notice(&recovered, s) {
+            if let Some(notice) = recovered_notice(&recovery.recovered, s) {
                 self.notices.push(notice);
                 self.refresh_recent();
+            }
+            let (notice, noted) = leftovers_notice(&recovery.left, &self.config.noted_leftovers, s);
+            if let Some(notice) = notice {
+                self.notices.push(notice);
+            }
+            if noted != self.config.noted_leftovers {
+                self.config.noted_leftovers = noted;
+                self.save_config_or_report(s);
             }
         }
 
@@ -98,6 +106,14 @@ impl App {
                 highlight_saving,
                 s,
             ) {
+                // A start queued behind a save is neither started nor refused.
+                let queued = matches!(event, HotkeyEvent::StartStop)
+                    && self.finalizing.queued_start.is_some();
+                let text = if queued {
+                    s.toast_start_queued.to_owned()
+                } else {
+                    text
+                };
                 self.toast = Some(Toast::new(text));
             }
         }
@@ -124,17 +140,11 @@ impl App {
             let stopped_itself = std::mem::take(&mut self.finalizing.stopped_itself);
             let (disk_full, gave_up) = (stopped_itself.disk_full(), stopped_itself.gave_up());
             match tokio::runtime::Handle::current().block_on(handle) {
-                Ok(Ok(path)) => {
-                    // Probed from the file itself, not trusted from the
-                    // pre-recording device selection -- see field doc on
-                    // export.available_tracks.
-                    self.export.available_tracks = crate::encode::remux::count_audio_tracks(&path)
-                        .inspect_err(|e| {
-                            tracing::warn!(
-                                "count_audio_tracks failed, export controls will stay hidden: {e}"
-                            )
-                        })
-                        .unwrap_or(0);
+                Ok(Ok(super::state::SavedRecording { path, audio_tracks })) => {
+                    // Probed from the file itself (in the save task), not
+                    // trusted from the pre-recording device selection --
+                    // see field doc on export.available_tracks.
+                    self.export.available_tracks = audio_tracks;
                     tracing::info!(
                         "recording finalized: {} ({} audio track(s))",
                         path.display(),
@@ -174,6 +184,10 @@ impl App {
                     self.error_message =
                         Some(format!("{}{e}", s.recording_ended_unexpectedly_prefix));
                 }
+            }
+            if let Some(source) = self.finalizing.queued_start.take() {
+                tracing::info!("last recording saved; starting the queued one");
+                self.start_recording_with_source(source);
             }
         }
     }
@@ -369,6 +383,38 @@ fn recovered_notice(recovered: &[std::path::PathBuf], s: &'static Strings) -> Op
     })
 }
 
+/// The notice for cut-off recordings PolyRec couldn't recover that the
+/// user hasn't been told about yet (`noted`), with the file names to note
+/// from now on: those still there, so a file removed and later back is
+/// reported again.
+fn leftovers_notice(
+    left: &[std::path::PathBuf],
+    noted: &[String],
+    s: &'static Strings,
+) -> (Option<String>, Vec<String>) {
+    let names: Vec<String> = left
+        .iter()
+        .filter_map(|path| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect();
+    let new: Vec<&str> = names
+        .iter()
+        .filter(|name| !noted.contains(name))
+        .map(String::as_str)
+        .collect();
+    let folder = left
+        .first()
+        .and_then(|path| path.parent())
+        .map(|dir| dir.display().to_string())
+        .unwrap_or_default();
+    let notice = (!new.is_empty()).then(|| {
+        s.notice_leftovers_template
+            .replace("{files}", &new.join(", "))
+            .replace("{folder}", &folder)
+    });
+    (notice, names)
+}
+
 /// What a recording lost before it was stopped, if anything -- see
 /// `capture::LostSources`. `labels` names its audio tracks, in track order.
 fn lost_sources_message(
@@ -447,6 +493,35 @@ fn recording_gave_up_message(s: &Strings, why: &str) -> String {
 mod tests {
     use super::*;
     use crate::i18n::Lang;
+
+    #[test]
+    fn leftovers_are_reported_once_each() {
+        let s = Lang::En.strings();
+        let dir = std::path::Path::new(r"D:\videos\polyrec");
+        let a = dir.join("game_recording_1.tmp.mp4");
+        let b = dir.join("game_recording_2.tmp.mp4");
+
+        let (notice, noted) = leftovers_notice(std::slice::from_ref(&a), &[], s);
+        let notice = notice.unwrap();
+        assert!(notice.contains("game_recording_1.tmp.mp4"), "{notice}");
+        assert!(notice.contains(r"D:\videos\polyrec"), "{notice}");
+        assert!(!notice.contains('{'), "{notice}");
+        assert_eq!(noted, ["game_recording_1.tmp.mp4"]);
+
+        // Next start: the same file again says nothing; a new one is named alone.
+        assert_eq!(
+            leftovers_notice(std::slice::from_ref(&a), &noted, s).0,
+            None
+        );
+        let (notice, noted) = leftovers_notice(&[a, b], &noted, s);
+        let notice = notice.unwrap();
+        assert!(notice.contains("game_recording_2.tmp.mp4"), "{notice}");
+        assert!(!notice.contains("game_recording_1.tmp.mp4"), "{notice}");
+        assert_eq!(noted.len(), 2);
+
+        // Deleted by the user: nothing to note any more.
+        assert_eq!(leftovers_notice(&[], &noted, s), (None, Vec::new()));
+    }
 
     #[test]
     fn recovered_recordings_are_named_in_one_notice() {

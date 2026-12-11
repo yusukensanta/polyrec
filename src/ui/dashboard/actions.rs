@@ -662,8 +662,16 @@ impl App {
         // `why_rec_is_blocked`), but the start/stop hotkey comes here
         // directly. Stopping a recording started now would replace the
         // running save's handle, losing its result.
+        // Instead it's queued and started once the save is done
+        // (~0.5 s): Stop then Start in quick succession used to be refused.
+        // A second press while queued takes the queued start back.
         if self.finalizing.handle.is_some() {
-            tracing::warn!("not starting a recording while the last one is still being saved");
+            if self.finalizing.queued_start.take().is_some() {
+                tracing::info!("queued recording start cancelled");
+            } else {
+                tracing::info!("recording start queued until the last one is saved");
+                self.finalizing.queued_start = Some(source);
+            }
             return;
         }
         // PolyRec closes once the update is in: that would cut it off.
@@ -891,6 +899,11 @@ fn front_window() -> Foreground<windows::Win32::Foundation::HWND> {
         windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, Some(&mut pid));
         if pid == std::process::id() {
             return Foreground::Dashboard;
+        }
+        // The desktop or taskbar: nothing to record (Windows won't capture
+        // them), the same as no window in front.
+        if crate::sources::is_shell_window(hwnd) {
+            return Foreground::Nothing;
         }
         Foreground::Window(hwnd)
     }

@@ -419,6 +419,11 @@ strings! {
     toast_video_lost:
         "⚠ No picture: the window or display can't be captured any more. Stop and pick another source.",
         "⚠ 映像がありません：ウィンドウまたはディスプレイをキャプチャできなくなりました。停止して別のソースを選んでください。";
+    /// Notice (and toast) when the captured picture has stayed completely
+    /// black for 10 s (see `capture::black_watch`).
+    notice_picture_black:
+        "⚠ The picture has been completely black for 10 seconds. Windows shows protected video (DRM) and some games in exclusive full-screen as black: set the game to borderless or windowed, or check what you're recording.",
+        "⚠ 映像が10秒間真っ黒です。保護された動画（DRM）や一部の排他的フルスクリーンのゲームは黒く録画されます。ゲームをボーダーレスまたはウィンドウモードにするか、録画対象を確認してください。";
     /// Notice (and toast) when a microphone has given no sound at all 10 s
     /// into a recording; "{mics}" lists them.
     notice_silent_microphones_template:
@@ -498,6 +503,11 @@ strings! {
     toast_not_started:
         "⚠ Recording didn't start",
         "⚠ 録画を開始できませんでした";
+    /// The start/stop hotkey pressed while the last recording is still
+    /// being saved: it starts as soon as the save is done.
+    toast_start_queued:
+        "● Starting as soon as the last recording is saved",
+        "● 前の録画の保存が終わりしだい開始します";
     /// Shown by a copy started in place of one that closed on its own (see
     /// `restart`): its graphics device was lost, or it panicked. `{path}`
     /// is crash.log's.
@@ -521,6 +531,11 @@ strings! {
     notice_recovered_template:
         "PolyRec closed partway through a recording last time. What was recorded up to then is saved as {files}.",
         "前回、録画の途中で PolyRec が終了しました。そこまでの録画を {files} として保存しました。";
+    /// Cut-off recordings PolyRec couldn't save (made by a version before
+    /// 0.5.162, or with nothing readable in them). Said once per file.
+    notice_leftovers_template:
+        "PolyRec couldn't recover {files} (left from a recording that was cut off). The files are still in {folder}: a video player may play part of them. Delete them if you don't need them.",
+        "中断された録画 {files} を復元できませんでした。ファイルは {folder} に残っています。動画プレーヤーで一部を再生できる場合があります。不要であれば削除してください。";
     /// A message box, for a launch that finds PolyRec running but can't
     /// bring it up (`single_instance::NotClaimed::Unreachable`).
     already_running_unreachable:

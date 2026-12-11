@@ -40,7 +40,14 @@ pub(super) fn b_frames(api: &ICodecAPI) -> u32 {
             count
         })
         .unwrap_or(0);
-    tracing::info!("video encoder kept its own B-frame count, {count} ({e})");
+    // Same answer from the same encoder on every recording: said once per
+    // run (it was a line in the log for each one), at debug after that.
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        tracing::debug!("video encoder kept its own B-frame count, {count} ({e})");
+    } else {
+        tracing::info!("video encoder kept its own B-frame count, {count} ({e})");
+    }
     count
 }
 

@@ -99,7 +99,11 @@ pub(super) struct RecordingStatusCache {
 /// background -- see `stop_recording` / `poll_background_work`.
 #[derive(Default)]
 pub(super) struct Finalizing {
-    pub handle: Option<JoinHandle<Result<PathBuf, AppError>>>,
+    pub handle: Option<JoinHandle<Result<SavedRecording, AppError>>>,
+    /// A start asked for while this save runs (the start/stop hotkey
+    /// pressed again right after Stop): started as soon as the save is
+    /// done, instead of refused with "Recording didn't start".
+    pub queued_start: Option<crate::types::CaptureSource>,
     /// Why the recorder stopped itself, if it did -- see `StoppedItself`.
     pub stopped_itself: StoppedItself,
     /// What the recording being saved lost before it was stopped.
@@ -120,8 +124,53 @@ impl Finalizing {
         );
         self.stopped_itself = active.stopped_itself.clone();
         self.lost_sources = active.lost_sources();
-        self.handle = session.stop_capture();
+        self.handle = session.stop_capture().map(|save| {
+            tokio::spawn(async move {
+                let path = match save.await {
+                    Ok(saved) => saved?,
+                    // Passed on as this task's own panic, so the dashboard
+                    // still says the recorder ended unexpectedly.
+                    // `resume_unwind` doesn't run the panic hook again.
+                    Err(join) if join.is_panic() => std::panic::resume_unwind(join.into_panic()),
+                    Err(join) => return Err(AppError::Capture(format!("recording save: {join}"))),
+                };
+                Ok(SavedRecording::probe(path).await)
+            })
+        });
         true
+    }
+}
+
+/// A recording whose save finished, with how many audio tracks the file
+/// really has. Counted on a blocking worker as part of the save: parsing
+/// an 18-23 GB file's `moov` on the dashboard's thread froze it (and the
+/// hotkeys it polls) for ~120 ms after every Stop.
+#[derive(Debug)]
+pub(super) struct SavedRecording {
+    pub path: PathBuf,
+    /// 0 when the file couldn't be read: the export controls stay hidden.
+    pub audio_tracks: usize,
+}
+
+impl SavedRecording {
+    async fn probe(path: PathBuf) -> Self {
+        let probe_path = path.clone();
+        let counted = tokio::task::spawn_blocking(move || {
+            crate::encode::remux::count_audio_tracks(&probe_path)
+        })
+        .await;
+        let audio_tracks = match counted {
+            Ok(Ok(n)) => n,
+            Ok(Err(e)) => {
+                tracing::warn!("count_audio_tracks failed, export controls will stay hidden: {e}");
+                0
+            }
+            Err(e) => {
+                tracing::warn!("count_audio_tracks did not finish: {e}");
+                0
+            }
+        };
+        Self { path, audio_tracks }
     }
 }
 

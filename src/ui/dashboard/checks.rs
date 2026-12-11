@@ -153,6 +153,7 @@ pub(super) struct RecordingChecks {
     mics_checked: bool,
     low_space_said: bool,
     video_lost_said: bool,
+    black_said: bool,
 }
 
 impl App {
@@ -203,6 +204,11 @@ impl App {
         if !checks.video_lost_said && active.is_video_lost() {
             checks.video_lost_said = true;
             say.push(s.toast_video_lost.to_owned());
+        }
+        if !checks.black_said && active.is_picture_black() {
+            checks.black_said = true;
+            self.notices.push(s.notice_picture_black.to_owned());
+            say.push(s.notice_picture_black.to_owned());
         }
         if !self.recording_checks.low_space_said
             && let Some(left) = self.recording_time_left()

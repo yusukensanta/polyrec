@@ -1,4 +1,5 @@
 use crate::capture::CaptureControl;
+use crate::capture::black_watch::BlackWatch;
 use crate::capture::device::D3dDevice;
 use crate::capture::first_seconds::FirstSeconds;
 use crate::capture::frame_pool::{FrameBuf, FramePool};
@@ -747,6 +748,7 @@ pub async fn run_video_capture(
             pending: [None, None],
             frame_counter: 0,
             newest_slot: None,
+            black: BlackWatch::default(),
         },
     };
     // Once the source is gone, the video goes on to the end of the recording
@@ -799,7 +801,7 @@ pub async fn run_video_capture(
             },
         };
         let sent = match step {
-            Step::Record(frame, pts) => output.on_frame(&res, &frame, pts, &tx, sizes).await,
+            Step::Record(frame, pts) => output.on_frame(&res, &frame, pts, &tx, sizes, &ctrl).await,
             Step::Repeat(now) if gone == Some(SourceGone::Failed) => {
                 Ok(output.black(now, &tx, sizes).await)
             }
@@ -853,6 +855,9 @@ enum FrameOutput {
         frame_counter: u64,
         /// The slot holding the newest frame, if one has come yet.
         newest_slot: Option<usize>,
+        /// Whether the picture stays black -- see `black_watch`. Frames
+        /// kept on the GPU aren't looked at.
+        black: BlackWatch,
     },
     /// Copied into a texture of its own each and sent as that -- see
     /// `encode::gpu`.
@@ -890,6 +895,7 @@ impl FrameOutput {
         pts: std::time::Duration,
         tx: &mpsc::Sender<VideoFrame>,
         (capture_size, output_size): FrameSizes,
+        ctrl: &CaptureControl,
     ) -> Result<bool, AppError> {
         match self {
             Self::Cpu {
@@ -897,6 +903,7 @@ impl FrameOutput {
                 pending,
                 frame_counter,
                 newest_slot,
+                black,
             } => {
                 let (write_idx, read_idx) = ping_pong_indices(*frame_counter);
                 *frame_counter += 1;
@@ -917,6 +924,13 @@ impl FrameOutput {
                 // has already caught up.
                 if let Some(pts) = pending[read_idx].take() {
                     let pixel_data = unsafe { res.read_back(read_idx, true, pool)? };
+                    if black.note(&pixel_data, capture_size.0, capture_size.1, pts) {
+                        tracing::warn!(
+                            "the captured picture has been completely black for {:?} (protected video, or a game in exclusive full-screen?)",
+                            crate::capture::black_watch::BLACK_FOR
+                        );
+                        ctrl.picture_black();
+                    }
                     return Ok(send_frame(tx, pts, pixel_data, capture_size, output_size).await);
                 }
                 Ok(true)

@@ -16,10 +16,29 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// A leftover that isn't one of today's recordings (written by a PolyRec
 /// before 0.5.162, or cut off with nothing readable) stays as it is, as
 /// does one still open: another copy of PolyRec recording into it.
+#[cfg(test)]
 pub fn recover_cut_off_recordings(polyrec_dir: &Path, before: SystemTime) -> Vec<PathBuf> {
+    recover_and_report(polyrec_dir, before).recovered
+}
+
+/// What `recover_and_report` did.
+#[derive(Debug, Default)]
+pub struct Recovery {
+    /// The files recordings were saved as.
+    pub recovered: Vec<PathBuf>,
+    /// Cut-off recordings that couldn't be finished and stay under their
+    /// temporary name. Nothing in the dashboard used to mention them; the
+    /// log warned at every start (66 times for 3 files).
+    pub left: Vec<PathBuf>,
+}
+
+/// `recover_cut_off_recordings`, also saying which leftovers it couldn't
+/// recover.
+pub fn recover_and_report(polyrec_dir: &Path, before: SystemTime) -> Recovery {
     let Ok(entries) = std::fs::read_dir(polyrec_dir) else {
-        return Vec::new();
+        return Recovery::default();
     };
+    let mut left = Vec::new();
     let before = before
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -42,14 +61,18 @@ pub fn recover_cut_off_recordings(polyrec_dir: &Path, before: SystemTime) -> Vec
                 tracing::info!("recovered {} as {}", path.display(), saved.display());
                 recovered.push(saved);
             }
-            Err(e) => tracing::warn!("left {} as it is: {e}", path.display()),
+            Err(e) => {
+                tracing::warn!("left {} as it is: {e}", path.display());
+                left.push(path);
+            }
         }
     }
     if !recovered.is_empty() {
         remove_cut_off_finishes(polyrec_dir);
     }
     recovered.sort();
-    recovered
+    left.sort();
+    Recovery { recovered, left }
 }
 
 /// A recording's finish cut off -- PolyRec quit while remuxing a long one,
@@ -252,7 +275,13 @@ mod tests {
         let unreadable = dir.path().join("old_recording_1000.tmp.mp4");
         std::fs::write(&unreadable, b"mdat with no index").unwrap();
 
-        assert!(recover_cut_off_recordings(dir.path(), now).is_empty());
+        let recovery = recover_and_report(dir.path(), now);
+        assert!(recovery.recovered.is_empty());
+        assert_eq!(
+            recovery.left,
+            vec![unreadable.clone()],
+            "only the unreadable one is reported"
+        );
         for path in [&being_written, &export_partial, &unreadable] {
             assert!(path.exists(), "{} was touched", path.display());
         }

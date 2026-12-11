@@ -113,6 +113,12 @@ impl ActiveCapture {
         self.pipeline.ctrl.is_video_lost()
     }
 
+    /// Whether the picture has stayed completely black -- see
+    /// `capture::black_watch`.
+    pub fn is_picture_black(&self) -> bool {
+        self.pipeline.ctrl.is_picture_black()
+    }
+
     /// True once the recorder actor has exited on its own (e.g. its
     /// disk-full check tripped) rather than via `SessionManager::stop_capture`.
     pub fn recorder_finished(&self) -> bool {
