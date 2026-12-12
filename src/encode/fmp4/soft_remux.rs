@@ -7,6 +7,7 @@
 use super::boxes::{
     PLACEHOLDER, RunSample, boxed, co64, ctts, mdat_header, stsc, stss, stsz, stts, with_duration,
 };
+use super::chapters::{self, Chapter};
 use super::read::*;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
@@ -157,7 +158,7 @@ impl Index {
 /// as it numbered them. So every player shows a recording's tracks in the
 /// order it always did, and Export -- which reads through Media Foundation
 /// -- in the order they were recorded.
-pub fn complete_moov(stub_moov: &[u8], index: &Index) -> io::Result<Vec<u8>> {
+pub fn complete_moov(stub_moov: &[u8], index: &Index, chapters: &[Chapter]) -> io::Result<Vec<u8>> {
     let [(kind, moov)] = parse(stub_moov)?[..] else {
         return Err(invalid("the stub isn't one box"));
     };
@@ -185,10 +186,14 @@ pub fn complete_moov(stub_moov: &[u8], index: &Index) -> io::Result<Vec<u8>> {
         movie_duration = movie_duration.max(duration);
     }
     let mvhd = with_duration(mvhd, movie_duration)?;
+    let udta = super::chapters::udta(chapters);
     Ok(boxed(b"moov", |o| {
         o.bytes(&mvhd);
         for trak in &traks {
             o.bytes(trak);
+        }
+        if let Some(udta) = &udta {
+            o.bytes(udta);
         }
     }))
 }
@@ -342,7 +347,7 @@ fn finish_fragmented(path: &Path) -> io::Result<InPlace> {
         tracing::warn!("{} holds no whole fragment", path.display());
         return Ok(InPlace::KeptFragmented);
     }
-    complete(&mut file, &scan.head, &scan.index)?;
+    complete(&mut file, &scan.head, &scan.index, &chapters::read(path))?;
     Ok(InPlace::Finished)
 }
 
@@ -354,13 +359,18 @@ fn finish_fragmented(path: &Path) -> io::Result<InPlace> {
 ///
 /// If writing fails, the file is put back as the fragmented file it was,
 /// which reads as it is.
-pub fn complete(file: &mut impl Disk, head: &[u8], index: &Index) -> io::Result<()> {
+pub fn complete(
+    file: &mut impl Disk,
+    head: &[u8],
+    index: &Index,
+    chapters: &[Chapter],
+) -> io::Result<()> {
     let started = Instant::now();
     let Layout::Placeholder { at } = layout(head) else {
         return Err(invalid("no placeholder after ftyp"));
     };
     let stub = stub_moov(head, at)?;
-    let moov = complete_moov(stub, index)?;
+    let moov = complete_moov(stub, index, chapters)?;
     let end = index.end();
     if end < (at + 16) + stub.len() as u64 {
         return Err(invalid("the index ends before the stub moov does"));

@@ -94,6 +94,8 @@ pub(super) fn hotkey_toast(
         HotkeyEvent::ToggleOverlay => s.overlay_off,
         HotkeyEvent::SaveHighlight if highlight_saving => s.highlight_saving_label,
         HotkeyEvent::SaveHighlight => s.toast_highlight_off,
+        // Toasted by `handle_marker_hotkey`.
+        HotkeyEvent::Marker => return None,
     };
     Some(text.to_owned())
 }
@@ -179,6 +181,13 @@ mod tests {
 
     fn toast(event: HotkeyEvent, before: SessionState, after: SessionState) -> Option<String> {
         hotkey_toast(event, &before, &after, false, false, Lang::En.strings())
+    }
+
+    /// The marker's own handler says what it did (see `handle_marker_hotkey`).
+    #[test]
+    fn a_marker_gets_no_state_change_toast() {
+        assert_eq!(toast(HotkeyEvent::Marker, Recording, Recording), None);
+        assert_eq!(toast(HotkeyEvent::Marker, Idle, Idle), None);
     }
 
     #[test]

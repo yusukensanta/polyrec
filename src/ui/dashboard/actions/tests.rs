@@ -362,3 +362,14 @@ fn refresh_snapshot_is_produced_on_the_worker_thread() {
             .any(|s| matches!(s.kind, CaptureKind::Monitor))
     );
 }
+
+#[test]
+fn marker_times_read_as_a_player_shows_them() {
+    use std::time::Duration;
+    assert_eq!(marker_time(Duration::from_millis(7_900)), "0:07");
+    assert_eq!(marker_time(Duration::from_secs(12 * 60 + 5)), "12:05");
+    assert_eq!(
+        marker_time(Duration::from_secs(3600 + 2 * 60 + 3)),
+        "1:02:03"
+    );
+}

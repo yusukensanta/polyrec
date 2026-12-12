@@ -498,6 +498,24 @@ strings! {
     toast_highlight_off:
         "Highlight isn't on",
         "ハイライトは無効です";
+    /// A marker was set: `{n}` its number in this recording, `{time}` where.
+    toast_marker_added_template:
+        "◆ Marker {n} · {time}",
+        "◆ マーカー {n} · {time}";
+    toast_marker_full:
+        "This recording holds no more markers (255)",
+        "この録画にはこれ以上マーカーを追加できません（255 個まで）";
+    toast_marker_not_recording:
+        "Markers work while recording",
+        "マーカーは録画中のみ追加できます";
+    /// `{why}`: the error.
+    toast_marker_failed_template:
+        "Couldn't add the marker: {why}",
+        "マーカーを追加できませんでした: {why}";
+    /// A marker's chapter title in the file: `{n}` its number.
+    marker_title_template:
+        "Marker {n}",
+        "マーカー {n}";
     /// The start/stop hotkey didn't start a recording (the dashboard says
     /// why).
     toast_not_started:
@@ -693,6 +711,24 @@ strings! {
     hotkey_save_highlight_header:
         "SAVE HIGHLIGHT",
         "ハイライトを保存";
+    hotkey_marker_header:
+        "ADD MARKER",
+        "マーカーを追加";
+    /// Under the Add Marker row: what a marker is, and that it's off until
+    /// a key is chosen.
+    hotkey_marker_hint:
+        "Marks the moment as a chapter in the recording (VLC, mpv and MPC-HC can jump to it). No key until you choose one.",
+        "その瞬間を録画のチャプターにします（VLC・mpv・MPC-HC で移動できます）。キーを選ぶまで無効です。";
+    /// A hotkey with no key bound.
+    hotkey_not_set:
+        "Not set",
+        "未設定";
+    hotkey_clear_button:
+        "Clear",
+        "解除";
+    hotkey_clear_tooltip:
+        "Unbind this key so other apps get it again",
+        "キーの割り当てを解除し、他のアプリで使えるようにします";
     hotkey_collision_warning:
         "⚠ Two actions share the same key — only one will respond.",
         "⚠ 2つの操作が同じキーに割り当てられています。片方のみ動作します。";

@@ -150,7 +150,7 @@ fn sample(duration: u32, size: u32, keyframe: bool) -> RunSample {
 
 fn moov_for(index: &Index) -> Vec<u8> {
     let head = init_segment(&tracks());
-    complete_moov(moov_in(&head), index).expect("complete_moov")
+    complete_moov(moov_in(&head), index, &[]).expect("complete_moov")
 }
 
 #[test]
@@ -304,7 +304,7 @@ fn audio_tracks_go_in_the_order_the_remux_wrote_them() {
     let mut index = Index::new(&[1, 2, 3]);
     assert!(index.add_run(2, 0, 0, &[sample(1024, 22, true)]));
     assert!(index.add_run(3, 0, 0, &[sample(1024, 33, true)]));
-    let moov = complete_moov(moov_in(&head), &index).unwrap();
+    let moov = complete_moov(moov_in(&head), &index, &[]).unwrap();
     let ids: Vec<u32> = (0..3)
         .map(|n| be32(&header(&moov, "tkhd", n), 20))
         .collect();
@@ -336,10 +336,10 @@ fn add_run_ignores_an_unknown_track_or_an_empty_run() {
 fn a_stub_that_isnt_a_moov_is_refused() {
     let index = Index::new(&[1, 2]);
     let head = init_segment(&tracks());
-    assert!(complete_moov(&head[..32], &index).is_err(), "ftyp");
-    assert!(complete_moov(&[0, 0, 0, 9, b'm', b'o', b'o', b'v'], &index).is_err());
+    assert!(complete_moov(&head[..32], &index, &[]).is_err(), "ftyp");
+    assert!(complete_moov(&[0, 0, 0, 9, b'm', b'o', b'o', b'v'], &index, &[]).is_err());
     assert!(
-        complete_moov(moov_in(&head), &Index::new(&[1])).is_err(),
+        complete_moov(moov_in(&head), &Index::new(&[1]), &[]).is_err(),
         "a trak the index hasn't"
     );
 }
@@ -357,7 +357,7 @@ fn a_damaged_stub_is_refused_not_a_panic() {
     let mut moov = (8 + mvhd.len() as u32).to_be_bytes().to_vec();
     moov.extend(b"moov");
     moov.extend(&mvhd);
-    assert!(complete_moov(&moov, &index).is_err(), "a short mvhd");
+    assert!(complete_moov(&moov, &index, &[]).is_err(), "a short mvhd");
 
     // A tkhd that says version 1, laid out as version 0.
     let head = init_segment(&tracks());
@@ -365,7 +365,7 @@ fn a_damaged_stub_is_refused_not_a_panic() {
     let tkhd = stub.windows(4).position(|w| w == b"tkhd").unwrap();
     stub[tkhd + 4] = 1;
     assert!(
-        complete_moov(&stub, &index).is_err(),
+        complete_moov(&stub, &index, &[]).is_err(),
         "a tkhd of another version"
     );
 }
@@ -452,7 +452,7 @@ impl Case {
             .write(true)
             .open(&reference)
             .unwrap();
-        complete(&mut file, &muxed.head, &muxed.index).expect("complete");
+        complete(&mut file, &muxed.head, &muxed.index, &[]).expect("complete");
         drop(file);
         let finished = std::fs::read(&reference).unwrap();
         Self {
@@ -644,7 +644,7 @@ fn complete_refuses_a_head_without_the_placeholder() {
         .open(&path)
         .unwrap();
     let head = [&case.muxed.head[..32], &case.muxed.head[48..]].concat();
-    assert!(complete(&mut file, &head, &case.muxed.index).is_err());
+    assert!(complete(&mut file, &head, &case.muxed.index, &[]).is_err());
     drop(file);
     assert_eq!(std::fs::read(&path).unwrap(), legacy);
 }
@@ -724,7 +724,7 @@ impl Disk for FailingDisk {
 fn a_finish_failing_to_write_its_index_puts_the_fragmented_file_back() {
     let case = Case::new();
     let mut disk = FailingDisk::new(&case.muxed.out, &[1], &[]);
-    assert!(complete(&mut disk, &case.muxed.head, &case.muxed.index).is_err());
+    assert!(complete(&mut disk, &case.muxed.head, &case.muxed.index, &[]).is_err());
     assert!(disk.data == case.muxed.out);
 }
 
@@ -734,7 +734,7 @@ fn a_finish_failing_to_write_its_index_puts_the_fragmented_file_back() {
 fn a_finish_that_fails_after_its_header_puts_the_fragmented_file_back() {
     let case = Case::new();
     let mut disk = FailingDisk::new(&case.muxed.out, &[], &[2]);
-    assert!(complete(&mut disk, &case.muxed.head, &case.muxed.index).is_err());
+    assert!(complete(&mut disk, &case.muxed.head, &case.muxed.index, &[]).is_err());
     assert!(disk.data == case.muxed.out);
 }
 
@@ -746,7 +746,7 @@ fn a_finish_whose_undoing_fails_is_left_whole() {
     let case = Case::new();
     // Writes: the moov, the header, then the placeholder back.
     let mut disk = FailingDisk::new(&case.muxed.out, &[3], &[2]);
-    assert!(complete(&mut disk, &case.muxed.head, &case.muxed.index).is_err());
+    assert!(complete(&mut disk, &case.muxed.head, &case.muxed.index, &[]).is_err());
     assert!(disk.data == case.finished);
 }
 
@@ -812,7 +812,7 @@ fn three_hours_finish_in_seconds() {
     let generating = generating.elapsed();
 
     let started = Instant::now();
-    complete(&mut file, &muxed.head, &muxed.index).expect("complete");
+    complete(&mut file, &muxed.head, &muxed.index, &[]).expect("complete");
     let at_stop = started.elapsed();
     drop(file);
     let started = Instant::now();

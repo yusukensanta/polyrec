@@ -96,6 +96,11 @@ impl App {
                     self.save_config_or_report(s);
                 }
                 HotkeyEvent::SaveHighlight => self.handle_save_highlight_hotkey(s),
+                HotkeyEvent::Marker => {
+                    // Its toast says what it did, not a state change.
+                    self.toast = Some(Toast::new(self.handle_marker_hotkey(s)));
+                    continue;
+                }
             }
             let highlight_saving = matches!(self.highlight_save.state, HighlightSaveState::Saving);
             if let Some(text) = hotkey_toast(

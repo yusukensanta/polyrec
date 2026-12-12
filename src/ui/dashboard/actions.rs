@@ -850,6 +850,24 @@ impl App {
         }
     }
 
+    /// Marks this moment of the recording as a chapter -- see
+    /// `SessionManager::add_marker`. Returns the toast saying what happened.
+    pub(super) fn handle_marker_hotkey(&mut self, s: &'static Strings) -> String {
+        use crate::session::MarkerOutcome;
+        let title = |n: usize| s.marker_title_template.replace("{n}", &n.to_string());
+        match self.session.add_marker(title) {
+            MarkerOutcome::Added { n, at } => s
+                .toast_marker_added_template
+                .replace("{n}", &n.to_string())
+                .replace("{time}", &marker_time(at)),
+            MarkerOutcome::NotRecording => s.toast_marker_not_recording.to_owned(),
+            MarkerOutcome::Full => s.toast_marker_full.to_owned(),
+            MarkerOutcome::Failed(e) => s
+                .toast_marker_failed_template
+                .replace("{why}", &e.to_string()),
+        }
+    }
+
     /// Forces the current segment to finalize and saves the buffer to a file
     /// -- a no-op (with a status message, not a popup, per the established
     /// export-UI convention) if Highlight buffering isn't currently active.
@@ -877,6 +895,17 @@ impl App {
                 self.highlight_save.state = HighlightSaveState::Failed(e.to_string());
             }
         }
+    }
+}
+
+/// Where a marker is, as a player shows it: `m:ss`, or `h:mm:ss` from an hour.
+fn marker_time(at: std::time::Duration) -> String {
+    let secs = at.as_secs();
+    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
     }
 }
 

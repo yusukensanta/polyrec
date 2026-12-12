@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Markers: an Add marker hotkey (none by default; choose one under Hotkeys) marks the moment during a recording. Each marker becomes a chapter of the saved MP4 that VLC, mpv and MPC-HC can jump to, and markers survive a crash before Stop.
+
 ## [v0.5.176] - 2026-12-12
 
 ### Changed

@@ -4,7 +4,7 @@ use super::state::Popup;
 use super::theme::{POPUP_WIDTH, SPACE_NORMAL, pal};
 use super::widgets::{accent_button, caption, grid_section_header, popup_window};
 use crate::config::HotkeyConfig;
-use crate::hotkeys::HotkeyListener;
+use crate::hotkeys::{HotkeyEvent, HotkeyListener};
 use crate::i18n::Strings;
 use eframe::egui;
 
@@ -16,6 +16,15 @@ pub(super) enum HotkeySlot {
     Pause,
     ToggleOverlay,
     SaveHighlight,
+    Marker,
+}
+
+impl HotkeySlot {
+    /// Whether it can be left without a key: only Add Marker, which starts
+    /// that way (see `HotkeyConfig::marker`).
+    fn can_clear(self) -> bool {
+        self == Self::Marker
+    }
 }
 
 impl App {
@@ -57,6 +66,7 @@ impl App {
                                 HotkeySlot::SaveHighlight => {
                                     self.config.hotkeys.save_highlight = combo.clone()
                                 }
+                                HotkeySlot::Marker => self.config.hotkeys.marker = combo.clone(),
                             }
                             self.hotkey_capture_warning = None;
                         } else {
@@ -106,7 +116,7 @@ impl App {
                     .show(ui, |ui| {
                         // Grid (not four independent ui.horizontal calls) so the
                         // current-binding label and Change button land in the same
-                        // two columns across all four rows structurally -- previously
+                        // two columns across every row structurally -- previously
                         // each row's Change button drifted left/right depending on
                         // how wide that row's own binding text happened to render.
                         egui::Grid::new("hotkeys_grid")
@@ -137,19 +147,16 @@ impl App {
                                     s.hotkey_save_highlight_header,
                                     HotkeySlot::SaveHighlight,
                                 );
+                                self.render_hotkey_row(
+                                    ui,
+                                    s,
+                                    s.hotkey_marker_header,
+                                    HotkeySlot::Marker,
+                                );
                             });
+                        ui.label(caption(s.hotkey_marker_hint, pal().text_muted));
 
-                        let bindings = [
-                            &self.config.hotkeys.start_stop,
-                            &self.config.hotkeys.pause,
-                            &self.config.hotkeys.toggle_overlay,
-                            &self.config.hotkeys.save_highlight,
-                        ];
-                        let has_collision = bindings
-                            .iter()
-                            .enumerate()
-                            .any(|(i, a)| bindings.iter().skip(i + 1).any(|b| a == b));
-                        if has_collision {
+                        if has_collision(&self.config.hotkeys) {
                             ui.add_space(SPACE_NORMAL);
                             ui.label(caption(s.hotkey_collision_warning, pal().warn));
                         }
@@ -215,6 +222,7 @@ impl App {
             HotkeySlot::Pause => &self.config.hotkeys.pause,
             HotkeySlot::ToggleOverlay => &self.config.hotkeys.toggle_overlay,
             HotkeySlot::SaveHighlight => &self.config.hotkeys.save_highlight,
+            HotkeySlot::Marker => &self.config.hotkeys.marker,
         }
         .clone();
         if self.recording_hotkey == Some(slot) {
@@ -230,23 +238,48 @@ impl App {
                 ui.label(caption(s.hotkey_press_esc_to_cancel, pal().text_muted));
             });
         } else {
-            ui.label(
-                egui::RichText::new(&current)
-                    .strong()
-                    .color(pal().text_primary),
-            );
-            if add_named(
-                ui,
-                true,
-                accent_button(s.hotkey_change_button, pal().link),
-                &name_for(s.hotkey_change_button, header),
-            )
-            .on_hover_text(s.hotkey_change_tooltip)
-            .clicked()
-            {
-                self.recording_hotkey = Some(slot);
-                self.hotkey_capture_warning = None;
+            if current.is_empty() {
+                ui.label(egui::RichText::new(s.hotkey_not_set).color(pal().text_muted));
+            } else {
+                ui.label(
+                    egui::RichText::new(&current)
+                        .strong()
+                        .color(pal().text_primary),
+                );
             }
+            ui.horizontal(|ui| {
+                if add_named(
+                    ui,
+                    true,
+                    accent_button(s.hotkey_change_button, pal().link),
+                    &name_for(s.hotkey_change_button, header),
+                )
+                .on_hover_text(s.hotkey_change_tooltip)
+                .clicked()
+                {
+                    self.recording_hotkey = Some(slot);
+                    self.hotkey_capture_warning = None;
+                }
+                if slot.can_clear()
+                    && !current.is_empty()
+                    && add_named(
+                        ui,
+                        true,
+                        accent_button(s.hotkey_clear_button, pal().link),
+                        &name_for(s.hotkey_clear_button, header),
+                    )
+                    .on_hover_text(s.hotkey_clear_tooltip)
+                    .clicked()
+                {
+                    self.config.hotkeys.marker.clear();
+                    self.hotkey_capture_warning = None;
+                    // The hook reads its bindings once: a new one without
+                    // the key, saved (see `sync_hotkey_listener`).
+                    if let Some(listener) = self.hotkey_listener.take() {
+                        listener.stop();
+                    }
+                }
+            });
         }
         ui.end_row();
     }
@@ -273,12 +306,30 @@ fn hook_change(hook_on: bool, choosing: bool) -> Option<HookChange> {
 pub(super) fn spawn_hotkey_listener(hotkeys: &HotkeyConfig, ctx: &egui::Context) -> HotkeyListener {
     let wake_ctx = ctx.clone();
     HotkeyListener::spawn(
+        &[
+            (HotkeyEvent::StartStop, &hotkeys.start_stop),
+            (HotkeyEvent::Pause, &hotkeys.pause),
+            (HotkeyEvent::ToggleOverlay, &hotkeys.toggle_overlay),
+            (HotkeyEvent::SaveHighlight, &hotkeys.save_highlight),
+            (HotkeyEvent::Marker, &hotkeys.marker),
+        ],
+        move || wake_ctx.request_repaint(),
+    )
+}
+
+/// Whether two actions share a key. Keys not set share nothing.
+fn has_collision(hotkeys: &HotkeyConfig) -> bool {
+    let bindings = [
         &hotkeys.start_stop,
         &hotkeys.pause,
         &hotkeys.toggle_overlay,
         &hotkeys.save_highlight,
-        move || wake_ctx.request_repaint(),
-    )
+        &hotkeys.marker,
+    ];
+    bindings
+        .iter()
+        .enumerate()
+        .any(|(i, a)| !a.is_empty() && bindings.iter().skip(i + 1).any(|b| a == b))
 }
 
 /// The hotkey string for `key` with `modifiers` held, modifiers in canonical
@@ -393,6 +444,27 @@ fn egui_key_to_hotkey_string(key: egui::Key) -> Option<&'static str> {
 #[cfg(test)]
 mod hotkey_capture_tests {
     use super::*;
+
+    /// Keys not set (Add Marker's default) aren't two actions on one key.
+    #[test]
+    fn keys_not_set_are_no_collision() {
+        let mut hotkeys = HotkeyConfig::default();
+        assert!(!has_collision(&hotkeys));
+        hotkeys.marker = "F9".into();
+        assert!(has_collision(&hotkeys), "the marker on Start/Stop's key");
+        hotkeys.marker = "F6".into();
+        assert!(!has_collision(&hotkeys));
+        hotkeys.pause = String::new();
+        hotkeys.marker = String::new();
+        assert!(!has_collision(&hotkeys), "two keys not set");
+    }
+
+    #[test]
+    fn only_the_marker_key_can_be_left_unset() {
+        assert!(HotkeySlot::Marker.can_clear());
+        assert!(!HotkeySlot::StartStop.can_clear());
+        assert!(!HotkeySlot::SaveHighlight.can_clear());
+    }
 
     /// Choosing a key for Pause with Start/Stop on F9 and pressing F9 used
     /// to start a recording: the hook stayed on and took the key.

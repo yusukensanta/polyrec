@@ -417,7 +417,7 @@ mod tests {
         }
         let muxed = muxer.finish().unwrap();
         assert_eq!(runs(&muxed.out).len(), 3, "three fragments");
-        let moov = complete_moov(moov_in(&muxed.head), &muxed.index).unwrap();
+        let moov = complete_moov(moov_in(&muxed.head), &muxed.index, &[]).unwrap();
         assert_eq!(sample_bytes(&muxed.out, &moov), pushed);
     }
 
