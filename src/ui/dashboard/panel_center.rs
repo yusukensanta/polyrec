@@ -11,7 +11,8 @@ use super::widgets::{
     RowIcon, accent_button, caption, centered_action_row, format_bytes, icon_slot, primary_button,
     section_header,
 };
-use crate::encode::remux::{export_grouped, is_same_file, mix_tracks};
+use crate::encode::remux::{ExportProgress, export_grouped_with, is_same_file};
+use crate::error::AppError;
 use crate::i18n::Strings;
 use crate::types::{AudioLevel, SessionState};
 use eframe::egui;
@@ -702,6 +703,10 @@ impl App {
                 self.export.state = ExportState::Failed(s.export_over_itself.to_owned());
                 return;
             }
+            if let Some(why) = export_space_problem(self.config.lang().strings(), &src, &dest) {
+                self.export.state = ExportState::Failed(why);
+                return;
+            }
             // Global "Mix into one track" (if checked) still
             // mixes everything selected regardless of app
             // grouping -- selected_groups (same-app tracks
@@ -725,19 +730,25 @@ impl App {
                 })
                 .filter(|g: &Vec<usize>| !g.is_empty())
                 .collect();
-            let mix = self.export.mix_tracks;
+            // Mixing everything is one group of everything selected.
+            let groups = if self.export.mix_tracks {
+                vec![indices]
+            } else {
+                selected_groups
+            };
+            let progress = std::sync::Arc::new(ExportProgress::default());
             let (tx, rx) = mpsc::channel();
+            let for_export = progress.clone();
             std::thread::spawn(move || {
-                let result = if mix {
-                    mix_tracks(&src, &dest, &indices)
-                } else {
-                    export_grouped(&src, &dest, &selected_groups)
-                }
-                .map_err(|e| e.to_string());
+                let result = match export_grouped_with(&src, &dest, &groups, &for_export) {
+                    Ok(path) => Ok(Some(path)),
+                    Err(AppError::Cancelled) => Ok(None),
+                    Err(e) => Err(e.to_string()),
+                };
                 let _ = tx.send(result);
             });
             self.export.result_rx = Some(rx);
-            self.export.state = ExportState::Running;
+            self.export.state = ExportState::Running(progress);
         }
     }
 
@@ -773,6 +784,11 @@ impl App {
 
         match export_status_and_actions(ui, s, &self.export.state, path) {
             ExportClick::Export => self.start_export(path, &track_groups),
+            ExportClick::Cancel => {
+                if let ExportState::Running(progress) = &self.export.state {
+                    progress.cancel();
+                }
+            }
             ExportClick::OpenFolder(of) => open_folder(&of),
             ExportClick::Nothing => {}
         }
@@ -784,6 +800,8 @@ impl App {
 enum ExportClick {
     Nothing,
     Export,
+    /// Stop the running export.
+    Cancel,
     /// Open the folder holding this file.
     OpenFolder(PathBuf),
 }
@@ -801,10 +819,30 @@ fn export_status_and_actions(
 ) -> ExportClick {
     let mut folder_of = recording;
     match state {
-        ExportState::Running => {
+        ExportState::Running(progress) => {
             section_header(ui, s.exporting_header);
-            ui.label(caption(s.please_wait, pal().text_muted));
-            return ExportClick::Nothing;
+            match progress.fraction() {
+                Some(done) => {
+                    ui.add(
+                        egui::ProgressBar::new(done)
+                            .show_percentage()
+                            .desired_width(ui.available_width().min(320.0)),
+                    );
+                }
+                None => {
+                    ui.label(caption(s.please_wait, pal().text_muted));
+                }
+            }
+            ui.add_space(SPACE_TIGHT);
+            let cancel = ui
+                .add(accent_button(s.export_cancel_button, pal().link))
+                .on_hover_text(s.export_cancel_tooltip)
+                .clicked();
+            return if cancel {
+                ExportClick::Cancel
+            } else {
+                ExportClick::Nothing
+            };
         }
         ExportState::Done(export_path) => {
             section_header(ui, s.export_complete_header);
@@ -840,6 +878,26 @@ fn export_status_and_actions(
         }
     });
     click
+}
+
+/// Why `dest`'s drive can't take an export of `src`, if it can't: an export
+/// is at most about the recording's size (fewer tracks, or tracks mixed into
+/// one, make it smaller), and it runs out partway through otherwise -- after
+/// minutes, on a long recording. The drive must keep the margin recordings
+/// keep (`disk_space::MIN_FREE_BYTES`) on top.
+fn export_space_problem(s: &Strings, src: &Path, dest: &Path) -> Option<String> {
+    let needed = std::fs::metadata(src).ok()?.len();
+    let free = crate::disk_space::free_bytes(dest.parent()?).ok()?;
+    space_shortfall(needed, free).then(|| {
+        s.export_no_space_template
+            .replace("{needed}", &super::widgets::format_bytes(needed))
+            .replace("{free}", &super::widgets::format_bytes(free))
+    })
+}
+
+/// Whether `free` bytes are too few for an export of `needed` bytes.
+fn space_shortfall(needed: u64, free: u64) -> bool {
+    free < needed.saturating_add(crate::disk_space::MIN_FREE_BYTES)
 }
 
 /// The folder typed into the output folder field, once it loses focus, if
@@ -1494,9 +1552,34 @@ mod export_tests {
                 .any(|t| t == s.export_over_itself)
         );
         assert!(
-            !painted_text(&ExportState::Running)
+            !painted_text(&ExportState::Running(Default::default()))
                 .iter()
                 .any(|t| t == s.export_button)
         );
+    }
+
+    /// A running export shows Cancel, and no Export.
+    #[test]
+    fn a_running_export_can_be_cancelled() {
+        let s = Lang::En.strings();
+        let texts = painted_text(&ExportState::Running(Default::default()));
+        assert!(
+            texts.iter().any(|t| t == s.export_cancel_button),
+            "{texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t == s.please_wait),
+            "length not known yet"
+        );
+    }
+
+    #[test]
+    fn an_export_needs_its_size_and_the_margin_free() {
+        let margin = crate::disk_space::MIN_FREE_BYTES;
+        let gb = 1 << 30;
+        assert!(!space_shortfall(4 * gb, 4 * gb + margin));
+        assert!(space_shortfall(4 * gb, 4 * gb + margin - 1));
+        assert!(space_shortfall(4 * gb, gb));
+        assert!(!space_shortfall(0, margin));
     }
 }

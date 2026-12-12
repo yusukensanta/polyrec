@@ -26,6 +26,10 @@ pub enum AppError {
         mb = crate::disk_space::MIN_FREE_BYTES / (1024 * 1024)
     )]
     DiskFull(std::path::PathBuf),
+
+    /// The user stopped it (an export's Cancel).
+    #[error("Cancelled")]
+    Cancelled,
 }
 
 /// Converts any `Display` error into an `AppError` variant with a short

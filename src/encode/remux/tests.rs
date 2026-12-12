@@ -834,3 +834,102 @@ fn split_export_groups_passes_singletons_through_and_merges_the_rest() {
     assert_eq!(passthrough, vec![0, 3]);
     assert_eq!(merge, vec![&vec![1, 2], &vec![4, 5, 6]]);
 }
+
+#[test]
+fn export_progress_reads_as_a_fraction_of_the_length() {
+    let progress = ExportProgress::default();
+    assert_eq!(progress.fraction(), None, "length not known yet");
+    progress.start(None);
+    progress.advance(5).unwrap();
+    assert_eq!(progress.fraction(), None);
+    progress.start(Some(1_000));
+    progress.advance(250).unwrap();
+    // A stream behind the others doesn't move the bar back.
+    progress.advance(100).unwrap();
+    assert_eq!(progress.fraction(), Some(0.25));
+    progress.advance(5_000).unwrap();
+    assert_eq!(progress.fraction(), Some(1.0));
+    // A second go (a mix that clipped) starts over.
+    progress.start(Some(1_000));
+    assert_eq!(progress.fraction(), Some(0.0));
+}
+
+/// Three seconds of video and three audio tracks, a frame and a chunk of
+/// each every 100 ms: long enough for an export's progress to move.
+fn make_three_second_three_track_test_mp4(dir: &std::path::Path) -> PathBuf {
+    let path = dir.join("three_seconds.mp4");
+    let writer = RecordingWriter::new(
+        &path,
+        &EncoderParams::tiny_test(
+            Codec::H264,
+            &[(48000u32, 2u16), (48000u32, 2u16), (48000u32, 2u16)],
+        ),
+    )
+    .expect("RecordingWriter::new");
+    writer.begin_writing().expect("begin_writing");
+    for step in 0..30u64 {
+        let pts = Duration::from_millis(step * 100);
+        writer
+            .write_video(VideoFrame {
+                pts,
+                data: vec![0u8; 64 * 64 * 4].into(),
+            })
+            .expect("write_video");
+        for track_idx in 0..3 {
+            writer
+                .write_audio(
+                    track_idx,
+                    AudioSamples {
+                        track_id: TrackId::new(track_idx as u32),
+                        pts,
+                        samples: vec![0.1f32; 4800 * 2],
+                        sample_rate: 48000,
+                        channels: 2,
+                    },
+                )
+                .expect("write_audio");
+        }
+    }
+    writer.finalize().expect("finalize")
+}
+
+#[test]
+fn an_export_reports_progress_to_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = make_three_second_three_track_test_mp4(dir.path());
+    for (name, groups) in [
+        ("passthrough.mp4", vec![vec![0], vec![2]]),
+        ("mixed.mp4", vec![vec![0, 1], vec![2]]),
+    ] {
+        let progress = ExportProgress::default();
+        export_grouped_with(&source, &dir.path().join(name), &groups, &progress).expect("export");
+        let done = progress.fraction().expect("the length is known");
+        assert!(done > 0.9, "{name}: ended at {done}");
+    }
+}
+
+/// Cancel stops the export with nothing left behind: no file under the
+/// chosen name, and no partial one beside it.
+#[test]
+fn a_cancelled_export_leaves_nothing_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = make_three_track_test_mp4(dir.path());
+    for (name, groups) in [
+        ("passthrough.mp4", vec![vec![0], vec![2]]),
+        ("mixed.mp4", vec![vec![0, 1], vec![2]]),
+    ] {
+        let dest = dir.path().join(name);
+        let progress = ExportProgress::default();
+        progress.cancel();
+        let result = export_grouped_with(&source, &dest, &groups, &progress);
+        assert!(
+            matches!(result, Err(AppError::Cancelled)),
+            "{name}: {result:?}"
+        );
+        assert!(!dest.exists(), "{name}");
+        assert!(
+            !dest.with_extension("tmp.mp4").exists(),
+            "{name}: partial left"
+        );
+    }
+}
