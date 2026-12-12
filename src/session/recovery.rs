@@ -176,7 +176,11 @@ fn cut_off_recording(name: &OsStr) -> Option<(String, u128)> {
 fn recover(path: &Path, app: &str, started: u128, dir: &Path) -> Result<PathBuf, AppError> {
     let started = UNIX_EPOCH + Duration::from_millis(started as u64);
     crate::encode::fmp4::finish(path, || {
-        Ok(reserve_recovered_recording_path(app, started.into(), dir)?)
+        Ok(reserve_recovered_recording_path(
+            app,
+            crate::recording_naming::local_time(started),
+            dir,
+        )?)
     })
 }
 
@@ -208,7 +212,8 @@ mod tests {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        let stamp = chrono::DateTime::<chrono::Local>::from(started).format("%Y-%m-%d-%H-%M-%S");
+        let stamp =
+            crate::recording_naming::file_stamp(crate::recording_naming::local_time(started));
         assert_eq!(name, format!("game_{stamp}_recovered.mp4"));
         assert!(!leftover.exists());
         assert!(

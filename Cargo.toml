@@ -24,7 +24,8 @@ thiserror = "2"
 dirs = "7"
 rfd = "0.18"
 windows-core = "0.62"
-chrono = "0.4"
+# Local time for file names (chrono is unmaintained, RUSTSEC-2026-0543).
+jiff = "1.1"
 semver = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 # Release zips are produced by PowerShell's Compress-Archive, which only ever

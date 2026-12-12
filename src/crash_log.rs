@@ -36,7 +36,10 @@ pub fn install(caught_on_purpose: fn(&str) -> bool) {
         let thread = std::thread::current();
         // UTC: a panic in here would abort, and local time can panic on
         // unusual time-zone data.
-        let time = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC");
+        let time = jiff::Timestamp::try_from(std::time::SystemTime::now()).map_or_else(
+            |_| "unknown time".to_owned(),
+            |now| now.strftime("%Y-%m-%d %H:%M:%S UTC").to_string(),
+        );
         let location = info.location().map(ToString::to_string);
         if thread.name() == Some("main") {
             *LAST_PANIC_LOCATION
