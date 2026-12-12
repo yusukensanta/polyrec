@@ -922,8 +922,14 @@ fn a_cancelled_export_leaves_nothing_behind() {
         let progress = ExportProgress::default();
         progress.cancel();
         let result = export_grouped_with(&source, &dest, &groups, &progress);
-        assert!(matches!(result, Err(AppError::Cancelled)), "{name}: {result:?}");
+        assert!(
+            matches!(result, Err(AppError::Cancelled)),
+            "{name}: {result:?}"
+        );
         assert!(!dest.exists(), "{name}");
-        assert!(!dest.with_extension("tmp.mp4").exists(), "{name}: partial left");
+        assert!(
+            !dest.with_extension("tmp.mp4").exists(),
+            "{name}: partial left"
+        );
     }
 }

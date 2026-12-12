@@ -1563,8 +1563,14 @@ mod export_tests {
     fn a_running_export_can_be_cancelled() {
         let s = Lang::En.strings();
         let texts = painted_text(&ExportState::Running(Default::default()));
-        assert!(texts.iter().any(|t| t == s.export_cancel_button), "{texts:?}");
-        assert!(texts.iter().any(|t| t == s.please_wait), "length not known yet");
+        assert!(
+            texts.iter().any(|t| t == s.export_cancel_button),
+            "{texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t == s.please_wait),
+            "length not known yet"
+        );
     }
 
     #[test]

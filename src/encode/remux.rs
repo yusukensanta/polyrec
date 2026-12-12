@@ -282,7 +282,12 @@ pub fn remux(
     output: &Path,
     audio_track_indices: &[usize],
 ) -> Result<PathBuf, AppError> {
-    remux_with(input, output, audio_track_indices, &ExportProgress::default())
+    remux_with(
+        input,
+        output,
+        audio_track_indices,
+        &ExportProgress::default(),
+    )
 }
 
 /// `remux`, reporting to `progress` and stopping at its Cancel.
