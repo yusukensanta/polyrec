@@ -342,7 +342,7 @@ struct CaptureResources {
     width: u32,
     height: u32,
     /// Whether Windows took `show_border` -- it can't leave the border out
-    /// before Windows 11 24H2.
+    /// on Windows 10 (before build 20348).
     border_as_asked: bool,
     /// Readbacks that found the GPU still copying and had to wait for it
     /// (see `read_back`).
@@ -380,9 +380,9 @@ impl std::fmt::Display for GpuWaits {
 /// Asks WGC itself to deliver frames no closer than `interval` apart, so on
 /// a high-refresh display the frames `FrameRateLimiter` would drop anyway
 /// aren't composed and handed over in the first place. Only a hint: the
-/// limiter still does the exact capping. Like the border flag,
-/// `IGraphicsCaptureSession5` only exists on Windows 11 24H2+, and this fails
-/// harmlessly before that.
+/// limiter still does the exact capping. `IGraphicsCaptureSession5` only
+/// exists on Windows 11 24H2+ (build 26100), and this fails harmlessly
+/// before that.
 fn limit_updates(session: &GraphicsCaptureSession, interval: std::time::Duration) {
     let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan {
         Duration: (interval.as_nanos() / 100) as i64,
@@ -466,9 +466,10 @@ impl CaptureResources {
         // whenever `config.highlight.enabled` is on, with no recording actually
         // started -- showing the same OS border for that made it indistinguishable
         // from "recording right now". `IGraphicsCaptureSession3` (and thus
-        // `SetIsBorderRequired`) only exists on Windows 11 24H2+; the cast/call
-        // fails harmlessly on older Windows, which just keeps the OS default
-        // (border shown) since there's no way to suppress it there.
+        // `SetIsBorderRequired`) exists from build 20348 on (Windows 11 and
+        // Windows Server 2022); the cast/call fails harmlessly on Windows 10,
+        // which just keeps the OS default (border shown) since there's no
+        // way to suppress it there.
         let border_as_asked = session.SetIsBorderRequired(show_border).is_ok();
 
         // Windows draws the mouse pointer into the frames unless told not
@@ -695,9 +696,9 @@ pub struct Still {
     pub bgra: FrameBuf,
     pub width: u32,
     pub height: u32,
-    /// Whether Windows left its capture border out. It can't before
-    /// Windows 11 24H2, where taking a picture flashes the border around the
-    /// target.
+    /// Whether Windows left its capture border out. It can't on Windows 10
+    /// (before build 20348), where taking a picture flashes the border
+    /// around the target.
     pub border_left_out: bool,
 }
 
@@ -828,10 +829,15 @@ pub async fn run_video_capture(
         } else {
             "read back into memory"
         },
-        if show_border || !res.border_as_asked {
-            "shown"
+        // What PolyRec asked Windows for, not what is on screen: Windows
+        // draws the border just outside the window, so a full-screen
+        // window's is off the screen.
+        if show_border {
+            "requested"
+        } else if res.border_as_asked {
+            "turned off"
         } else {
-            "hidden"
+            "left on (this Windows can't turn it off)"
         },
     );
     let mut pacer = FramePacer::new(fps.get(), opened);

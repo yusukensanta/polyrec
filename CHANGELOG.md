@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The Border setting's tooltip now says that Windows draws the capture border just outside the window, so a full-screen game's border is off the screen and shows only on another monitor. The log now says the border was "requested" rather than "shown", since PolyRec can't tell whether it is visible.
+
 ## [v0.5.179] - 2026-12-12
 
 ### Added

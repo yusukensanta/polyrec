@@ -96,8 +96,8 @@ strings! {
         "Border: OFF",
         "枠線: オフ";
     border_toggle_tooltip:
-        "Show/hide Windows' colored capture border around the recorded window/monitor",
-        "録画中のウィンドウ/モニターに表示されるWindowsのキャプチャ枠線の表示/非表示を切り替え";
+        "Show/hide Windows' colored capture border around the recorded window/monitor. Windows draws it just outside a window, so a full-screen game's border is off the screen and shows only on another monitor.",
+        "録画中のウィンドウ/モニターに表示されるWindowsのキャプチャ枠線の表示/非表示を切り替え。Windowsは枠線をウィンドウのすぐ外側に描くため、全画面のゲームでは画面の外になり、別のモニターにだけ見えます。";
     /// Menu-bar toggle for `Config::close_to_tray`.
     close_quits:
         "Close: Quit",
