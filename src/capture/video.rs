@@ -196,6 +196,108 @@ pub(crate) fn scale_bgra(
     FrameBuf::from(dst)
 }
 
+/// Like `scale_bgra`, but keeps the picture's shape: scaled to fit the
+/// recording's size, centred, with black bars where the shapes differ. For
+/// a window resized partway through a recording, whose new shape the
+/// recording (fixed at the start) can't take.
+pub(crate) fn fit_bgra(
+    src: FrameBuf,
+    src_w: u32,
+    src_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+) -> FrameBuf {
+    if src_w == dst_w && src_h == dst_h {
+        return src;
+    }
+    let (fit_w, fit_h) = fit_within((src_w, src_h), (dst_w, dst_h));
+    let (src_w, src_h, dst_w, dst_h) = (
+        src_w as usize,
+        src_h as usize,
+        dst_w as usize,
+        dst_h as usize,
+    );
+    let (fit_w, fit_h) = (fit_w as usize, fit_h as usize);
+    let (left, top) = ((dst_w - fit_w) / 2, (dst_h - fit_h) / 2);
+    let mut dst = [0u8, 0, 0, 0xFF].repeat(dst_w * dst_h);
+    for y in 0..fit_h {
+        let src_y = (y * src_h) / fit_h;
+        for x in 0..fit_w {
+            let src_x = (x * src_w) / fit_w;
+            let src_idx = (src_y * src_w + src_x) * 4;
+            let dst_idx = ((top + y) * dst_w + left + x) * 4;
+            dst[dst_idx..dst_idx + 4].copy_from_slice(&src[src_idx..src_idx + 4]);
+        }
+    }
+    FrameBuf::from(dst)
+}
+
+/// The largest size of `src`'s shape that fits in `dst` (at least 1x1).
+fn fit_within((src_w, src_h): (u32, u32), (dst_w, dst_h): (u32, u32)) -> (u32, u32) {
+    let (src_w, src_h) = (u64::from(src_w.max(1)), u64::from(src_h.max(1)));
+    let (dst_w64, dst_h64) = (u64::from(dst_w), u64::from(dst_h));
+    if src_w * dst_h64 >= dst_w64 * src_h {
+        (dst_w, ((src_h * dst_w64 / src_w) as u32).clamp(1, dst_h))
+    } else {
+        (((src_w * dst_h64 / src_h) as u32).clamp(1, dst_w), dst_h)
+    }
+}
+
+/// Watches the size of what's captured, so a recording follows a window
+/// resized partway (see `run_video_capture`). A new size counts once it has
+/// held for `RESIZE_SETTLE`: dragging a window's edge would otherwise open
+/// the capture again at every step of the drag.
+#[derive(Debug, Default)]
+struct ResizeWatch {
+    /// A size other than the one captured at, and since when.
+    seen: Option<((u32, u32), std::time::Instant)>,
+}
+
+/// How long a new size must hold -- see `ResizeWatch`.
+const RESIZE_SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Smaller than this a side is a window being minimised or a glitch, not
+/// a size to record at.
+const RESIZE_MIN_SIDE: u32 = 64;
+
+impl ResizeWatch {
+    /// `content`: the size in the newest frame; `capturing`: the size
+    /// captured at. The size to capture at from now, once a new one has
+    /// settled.
+    fn note(
+        &mut self,
+        content: (u32, u32),
+        capturing: (u32, u32),
+        now: std::time::Instant,
+    ) -> Option<(u32, u32)> {
+        let size = (content.0 & !1, content.1 & !1);
+        if size == capturing || size.0 < RESIZE_MIN_SIDE || size.1 < RESIZE_MIN_SIDE {
+            self.seen = None;
+            return None;
+        }
+        match self.seen {
+            Some((seen, since)) if seen == size => {
+                let settled = now.duration_since(since) >= RESIZE_SETTLE;
+                if settled {
+                    self.seen = None;
+                }
+                settled.then_some(size)
+            }
+            _ => {
+                self.seen = Some((size, now));
+                None
+            }
+        }
+    }
+}
+
+/// How often to look for an app's new window after the recorded one
+/// closed, and for how long -- see `run_video_capture`. A game restarting
+/// takes a while; past that, the recording holds its last picture as
+/// before.
+const REATTACH_LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+const REATTACH_FOR: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Which staging slot to copy the newly-captured frame into, and which slot to
 /// read back this iteration (the other one, copied ~1 iteration ago) -- pulled
 /// out of `run_video_capture` because the alternation itself is easy to get
@@ -656,16 +758,19 @@ fn frame_texture(frame: &Direct3D11CaptureFrame) -> Result<ID3D11Texture2D, AppE
     }
 }
 
-/// Scales a read-back frame to the output size and sends it as the frame at
-/// `pts`. `false` once the receiver is gone.
+/// Scales a read-back frame to the output size -- to fit it, with `fit`
+/// (see `fit_bgra`) -- and sends it as the frame at `pts`. `false` once the
+/// receiver is gone.
 async fn send_frame(
     tx: &mpsc::Sender<VideoFrame>,
     pts: std::time::Duration,
     pixel_data: FrameBuf,
     (capture_width, capture_height): (u32, u32),
     (output_width, output_height): (u32, u32),
+    fit: bool,
 ) -> bool {
-    let data = scale_bgra(
+    let scale = if fit { fit_bgra } else { scale_bgra };
+    let data = scale(
         pixel_data,
         capture_width,
         capture_height,
@@ -737,7 +842,29 @@ pub async fn run_video_capture(
     );
     let mut pacer = FramePacer::new(fps.get(), opened);
     let mut first_seconds = FirstSeconds::new(opened);
-    let sizes = (capture_size, output_size);
+    // A window resized partway is captured at its new size from then on,
+    // fitted into the recording's (see `ResizeWatch`).
+    let mut sizes: FrameSizes = (capture_size, output_size, false);
+    let mut resize = ResizeWatch::default();
+    let mut content: Option<(u32, u32)> = None;
+    // The app whose window this is, and the windows there are now: when
+    // the window closes -- a game switching display mode or renderer, or
+    // restarting -- the app's new one is recorded instead (see
+    // `sources::successor_window`).
+    let mut target = target;
+    let owner = match target {
+        CaptureTarget::Window(hwnd) => Some(crate::sources::window_owner(hwnd)),
+        CaptureTarget::Monitor(_) => None,
+    };
+    let known_windows: std::collections::HashSet<usize> = match owner {
+        Some(_) => crate::sources::listed_windows()
+            .into_iter()
+            .map(|(hwnd, _)| hwnd)
+            .collect(),
+        None => std::collections::HashSet::new(),
+    };
+    let mut closed_at: Option<std::time::Instant> = None;
+    let mut next_look = std::time::Instant::now();
     // Frames kept on the GPU share the encoder's device: when that's lost
     // the encoder is too, and a new capture device wouldn't help.
     let reopenable = gpu.is_none();
@@ -769,7 +896,7 @@ pub async fn run_video_capture(
         if gone == Some(SourceGone::Failed) && reopen.due(std::time::Instant::now()) {
             match CaptureResources::open(
                 target,
-                capture_size,
+                sizes.0,
                 show_border,
                 hide_cursor,
                 update_interval_for(asked_fps),
@@ -800,6 +927,84 @@ pub async fn run_video_capture(
             );
             ctrl.video_source_lost();
             gone = Some(SourceGone::Closed);
+            closed_at = Some(std::time::Instant::now());
+        }
+        if gone == Some(SourceGone::Closed)
+            && let Some((pid, exe_name)) = &owner
+            && let Some(closed) = closed_at
+            && closed.elapsed() < REATTACH_FOR
+            && std::time::Instant::now() >= next_look
+        {
+            next_look = std::time::Instant::now() + REATTACH_LOOK_EVERY;
+            if let Some(hwnd) =
+                crate::sources::successor_window(*pid, exe_name.as_deref(), &known_windows)
+            {
+                let new_target = CaptureTarget::Window(hwnd);
+                match CaptureResources::open(
+                    new_target,
+                    sizes.0,
+                    show_border,
+                    hide_cursor,
+                    update_interval_for(asked_fps),
+                    output.gpu_frames(),
+                ) {
+                    Ok(reopened) => {
+                        tracing::info!(
+                            "the recorded window was replaced by the app's new one ({:?} after it closed); recording that from {:?} into the recording",
+                            closed.elapsed(),
+                            ctrl.clock.elapsed()
+                        );
+                        std::mem::replace(&mut res, reopened).close();
+                        output.restart();
+                        target = new_target;
+                        gone = None;
+                        content = None;
+                        ctrl.video_source_back();
+                    }
+                    Err(e) => tracing::warn!(
+                        "the app made a new window, but it couldn't be captured ({e}); trying again"
+                    ),
+                }
+            }
+        }
+        // Only frames read back here can be fitted to a new size: on the
+        // GPU the encoder takes the captured size as it is.
+        if reopenable
+            && gone.is_none()
+            && let Some(content) = content
+            && let Some(size) = resize.note(content, sizes.0, std::time::Instant::now())
+        {
+            match CaptureResources::open(
+                target,
+                size,
+                show_border,
+                hide_cursor,
+                update_interval_for(asked_fps),
+                None,
+            ) {
+                Ok(reopened) => {
+                    tracing::info!(
+                        "the recorded window is {}x{} now (was {}x{}), {:?} into the recording: captured at that size, fitted into {}x{}",
+                        size.0,
+                        size.1,
+                        sizes.0.0,
+                        sizes.0.1,
+                        ctrl.clock.elapsed(),
+                        output_size.0,
+                        output_size.1
+                    );
+                    std::mem::replace(&mut res, reopened).close();
+                    output.restart();
+                    sizes = (size, output_size, true);
+                }
+                Err(e) => tracing::warn!(
+                    "the recorded window changed size, but capturing it at {}x{} failed ({e}); it stays at {}x{}",
+                    size.0,
+                    size.1,
+                    sizes.0.0,
+                    sizes.0.1
+                ),
+            }
         }
 
         let now_fps = fps.get();
@@ -818,6 +1023,9 @@ pub async fn run_video_capture(
             None => res.frame_pool.TryGetNextFrame().ok(),
             Some(_) => None,
         };
+        if let Some(size) = next.as_ref().and_then(|frame| frame.ContentSize().ok()) {
+            content = Some((size.Width.max(0) as u32, size.Height.max(0) as u32));
+        }
         let step = match next {
             Some(frame) => pacer.on_frame(frame, ctrl.clock.elapsed(), paused),
             None => match pacer.on_idle(ctrl.clock.elapsed(), paused) {
@@ -932,11 +1140,22 @@ enum SourceGone {
 }
 
 /// (capture size, output size).
-type FrameSizes = ((u32, u32), (u32, u32));
+/// (capture size, output size, whether to fit the picture into the output
+/// rather than stretch it -- see `fit_bgra`).
+type FrameSizes = ((u32, u32), (u32, u32), bool);
 
 impl FrameOutput {
     /// The capture was opened again on new staging textures: nothing in the
     /// old ones is waiting to be read back any more.
+    /// The encoder's device and textures, when frames stay on the GPU: a
+    /// capture opened again must use them.
+    fn gpu_frames(&self) -> Option<&GpuFrames> {
+        match self {
+            Self::Gpu { frames, .. } => Some(frames),
+            Self::Cpu { .. } => None,
+        }
+    }
+
     fn restart(&mut self) {
         if let Self::Cpu {
             pending,
@@ -959,7 +1178,7 @@ impl FrameOutput {
         frame: &Direct3D11CaptureFrame,
         pts: std::time::Duration,
         tx: &mpsc::Sender<VideoFrame>,
-        (capture_size, output_size): FrameSizes,
+        (capture_size, output_size, fit): FrameSizes,
         ctrl: &CaptureControl,
     ) -> Result<bool, AppError> {
         match self {
@@ -996,7 +1215,7 @@ impl FrameOutput {
                         );
                         ctrl.picture_black();
                     }
-                    return Ok(send_frame(tx, pts, pixel_data, capture_size, output_size).await);
+                    return Ok(send_frame(tx, pts, pixel_data, capture_size, output_size, fit).await);
                 }
                 Ok(true)
             }
@@ -1032,7 +1251,7 @@ impl FrameOutput {
         res: &CaptureResources,
         now: std::time::Duration,
         tx: &mpsc::Sender<VideoFrame>,
-        (capture_size, output_size): FrameSizes,
+        (capture_size, output_size, fit): FrameSizes,
     ) -> Result<bool, AppError> {
         match self {
             Self::Cpu {
@@ -1047,7 +1266,7 @@ impl FrameOutput {
                 match *newest_slot {
                     Some(slot) => {
                         let pixels = unsafe { res.read_back(slot, false, pool)? };
-                        Ok(send_frame(tx, pts, pixels, capture_size, output_size).await)
+                        Ok(send_frame(tx, pts, pixels, capture_size, output_size, fit).await)
                     }
                     None => Ok(send_black_frame(pool, tx, pts, output_size).await),
                 }
@@ -1078,7 +1297,7 @@ impl FrameOutput {
         &mut self,
         now: std::time::Duration,
         tx: &mpsc::Sender<VideoFrame>,
-        (capture_size, output_size): FrameSizes,
+        (capture_size, output_size, _): FrameSizes,
     ) -> bool {
         match self {
             Self::Cpu { pool, .. } => send_black_frame(pool, tx, now, output_size).await,
@@ -1115,7 +1334,7 @@ impl FrameOutput {
         &mut self,
         res: &CaptureResources,
         tx: &mpsc::Sender<VideoFrame>,
-        (capture_size, output_size): FrameSizes,
+        (capture_size, output_size, fit): FrameSizes,
     ) -> Result<(), AppError> {
         let Self::Cpu { pool, pending, .. } = self else {
             return Ok(());
@@ -1128,7 +1347,7 @@ impl FrameOutput {
         leftover.sort_by_key(|(pts, _)| *pts);
         for (pts, idx) in leftover {
             let pixel_data = unsafe { res.read_back(idx, false, pool)? };
-            let _ = send_frame(tx, pts, pixel_data, capture_size, output_size).await;
+            let _ = send_frame(tx, pts, pixel_data, capture_size, output_size, fit).await;
         }
         Ok(())
     }

@@ -569,6 +569,9 @@ strings! {
     notice_video_source_lost:
         "The video stopped before you did: the recorded window closed, its display was disconnected, or capturing it failed. From there on, the video doesn't change.",
         "停止する前に映像が止まりました（録画中のウィンドウが閉じられた、ディスプレイが切断された、またはキャプチャに失敗しました）。それ以降の映像は変化しません。";
+    notice_video_source_interrupted:
+        "The recorded window closed partway, and the app's new window was recorded from then on: the video stands still in between.",
+        "録画中のウィンドウが途中で閉じられ、それ以降はアプリの新しいウィンドウを録画しました。その間の映像は止まっています。";
     notice_audio_source_lost_template:
         "Audio from {tracks} stopped partway through (a device was unplugged, or an app closed). From there on, that audio is silent.",
         "{tracks} の音声が途中で止まりました（デバイスが外されたか、アプリが終了しました）。それ以降の音声は無音です。";

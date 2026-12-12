@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A game that closes its window and opens a new one (switching display mode or renderer, or restarting within two minutes) keeps being recorded: PolyRec picks up the app's new window, never one already open when the recording started. A window resized partway is recorded at its new size, fitted into the recording with black bars, instead of cut off or padded.
+
 ## [v0.5.178] - 2026-12-12
 
 ### Added

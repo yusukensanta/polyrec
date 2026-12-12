@@ -443,6 +443,8 @@ fn lost_sources_message(
     let mut parts = Vec::new();
     if lost.video {
         parts.push(s.notice_video_source_lost.to_owned());
+    } else if lost.video_interrupted {
+        parts.push(s.notice_video_source_interrupted.to_owned());
     }
     for (tracks, template) in [
         (&lost.audio, s.notice_audio_source_lost_template),
@@ -666,6 +668,7 @@ mod tests {
 
         let audio = LostSources {
             video: false,
+            video_interrupted: false,
             audio: vec![TrackId::new(1), TrackId::new(2)],
             audio_interrupted: vec![],
         };
@@ -677,6 +680,7 @@ mod tests {
 
         let both = LostSources {
             video: true,
+            video_interrupted: false,
             audio: vec![TrackId::new(7)],
             audio_interrupted: vec![],
         };
@@ -690,8 +694,18 @@ mod tests {
             )
         );
 
+        let window_back = LostSources {
+            video_interrupted: true,
+            ..LostSources::default()
+        };
+        assert_eq!(
+            lost_sources_message(s, &window_back, &labels).as_deref(),
+            Some(s.notice_video_source_interrupted)
+        );
+
         let back = LostSources {
             video: false,
+            video_interrupted: false,
             audio: vec![],
             audio_interrupted: vec![TrackId::new(0)],
         };

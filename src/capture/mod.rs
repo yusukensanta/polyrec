@@ -38,6 +38,9 @@ pub struct CaptureControl {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LostSources {
     pub video: bool,
+    /// The video stood still for a while: its window closed and the app's
+    /// new one was recorded from then on (see `video_source_back`).
+    pub video_interrupted: bool,
     /// Silent from when their source went away to the end.
     pub audio: Vec<TrackId>,
     /// Silent for a while: their device went away and one came back.
@@ -69,6 +72,14 @@ impl CaptureControl {
     /// Notes that the video source went away -- see `LostSources`.
     pub fn video_source_lost(&self) {
         self.lost_sources_mut().video = true;
+    }
+
+    /// Notes that the video has a source again after `video_source_lost`:
+    /// the app made a new window, recorded from then on.
+    pub fn video_source_back(&self) {
+        let mut lost = self.lost_sources_mut();
+        lost.video = false;
+        lost.video_interrupted = true;
     }
 
     /// Notes that `track`'s device or app went away -- see `LostSources`.
@@ -173,6 +184,7 @@ mod tests {
             ctrl.lost_sources(),
             LostSources {
                 video: true,
+                video_interrupted: false,
                 audio: vec![TrackId::new(1)],
                 audio_interrupted: vec![],
             }
@@ -192,6 +204,7 @@ mod tests {
             ctrl.lost_sources(),
             LostSources {
                 video: false,
+                video_interrupted: false,
                 audio: vec![],
                 audio_interrupted: vec![track],
             }
@@ -202,9 +215,22 @@ mod tests {
             ctrl.lost_sources(),
             LostSources {
                 video: false,
+                video_interrupted: false,
                 audio: vec![track],
                 audio_interrupted: vec![],
             }
         );
+    }
+
+    /// A game's window closes and its new one is recorded: the video stood
+    /// still for a while, not to the end.
+    #[test]
+    fn video_with_a_new_window_was_interrupted_not_lost() {
+        let ctrl = CaptureControl::new();
+        ctrl.video_source_lost();
+        assert!(ctrl.is_video_lost());
+        ctrl.video_source_back();
+        assert!(!ctrl.is_video_lost());
+        assert!(ctrl.lost_sources().video_interrupted);
     }
 }
