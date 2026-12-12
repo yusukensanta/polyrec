@@ -200,13 +200,7 @@ pub(crate) fn scale_bgra(
 /// recording's size, centred, with black bars where the shapes differ. For
 /// a window resized partway through a recording, whose new shape the
 /// recording (fixed at the start) can't take.
-pub(crate) fn fit_bgra(
-    src: FrameBuf,
-    src_w: u32,
-    src_h: u32,
-    dst_w: u32,
-    dst_h: u32,
-) -> FrameBuf {
+pub(crate) fn fit_bgra(src: FrameBuf, src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> FrameBuf {
     if src_w == dst_w && src_h == dst_h {
         return src;
     }
@@ -1215,7 +1209,9 @@ impl FrameOutput {
                         );
                         ctrl.picture_black();
                     }
-                    return Ok(send_frame(tx, pts, pixel_data, capture_size, output_size, fit).await);
+                    return Ok(
+                        send_frame(tx, pts, pixel_data, capture_size, output_size, fit).await,
+                    );
                 }
                 Ok(true)
             }

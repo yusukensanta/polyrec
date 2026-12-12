@@ -112,8 +112,8 @@ unsafe extern "system" fn enum_window_callback(hwnd: HWND, lparam: LPARAM) -> BO
 /// Whether `hwnd` is a window the source list shows: visible, titled, and
 /// not one Windows keeps from view.
 fn listable(hwnd: HWND) -> bool {
-    unsafe { IsWindowVisible(hwnd).as_bool() && GetWindowTextLengthW(hwnd) > 0 }
-        && !hidden_from_view(hwnd)
+    let shown = unsafe { IsWindowVisible(hwnd).as_bool() && GetWindowTextLengthW(hwnd) > 0 };
+    shown && !hidden_from_view(hwnd)
 }
 
 /// The process owning `hwnd`, and its exe's file name if that can be read.
@@ -806,13 +806,22 @@ mod tests {
         let known: HashSet<usize> = [1, 2].into();
         // Same process: frontmost new one, over the same exe's.
         let now = [(2, 10), (3, 11), (4, 10), (5, 10)];
-        assert_eq!(pick_successor(&now, &known, 10, Some("game.exe"), exe_of), Some(4));
+        assert_eq!(
+            pick_successor(&now, &known, 10, Some("game.exe"), exe_of),
+            Some(4)
+        );
         // Restarted: a new process of the same exe.
         let now = [(2, 20), (6, 11)];
-        assert_eq!(pick_successor(&now, &known, 10, Some("Game.exe"), exe_of), Some(6));
+        assert_eq!(
+            pick_successor(&now, &known, 10, Some("Game.exe"), exe_of),
+            Some(6)
+        );
         // Nothing new of that app.
         let now = [(1, 10), (2, 10), (7, 20)];
-        assert_eq!(pick_successor(&now, &known, 10, Some("Game.exe"), exe_of), None);
+        assert_eq!(
+            pick_successor(&now, &known, 10, Some("Game.exe"), exe_of),
+            None
+        );
         // An exe that couldn't be read matches by process only.
         let now = [(6, 11)];
         assert_eq!(pick_successor(&now, &known, 10, None, exe_of), None);
@@ -824,14 +833,20 @@ mod tests {
     fn a_window_open_at_the_start_never_takes_over() {
         let known: HashSet<usize> = [1, 2, 3].into();
         let now = [(2, 20), (3, 20)];
-        assert_eq!(pick_successor(&now, &known, 20, Some("chrome.exe"), exe_of), None);
+        assert_eq!(
+            pick_successor(&now, &known, 20, Some("chrome.exe"), exe_of),
+            None
+        );
     }
 
     #[test]
     fn polyrec_s_own_windows_never_take_over() {
         let own = std::process::id();
         let now = [(9, own)];
-        assert_eq!(pick_successor(&now, &HashSet::new(), own, None, exe_of), None);
+        assert_eq!(
+            pick_successor(&now, &HashSet::new(), own, None, exe_of),
+            None
+        );
     }
 
     /// Windows kept from view that nobody would pick are left out; one on

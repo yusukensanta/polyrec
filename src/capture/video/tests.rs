@@ -746,7 +746,10 @@ fn a_new_size_counts_once_it_has_held() {
     assert_eq!(watch.note((1400, 720), capturing, at(100)), None);
     assert_eq!(watch.note((1600, 900), capturing, at(200)), None);
     assert_eq!(watch.note((1600, 900), capturing, at(600)), None);
-    assert_eq!(watch.note((1601, 900), capturing, at(700)), Some((1600, 900)));
+    assert_eq!(
+        watch.note((1601, 900), capturing, at(700)),
+        Some((1600, 900))
+    );
     assert_eq!(watch.note((1600, 900), (1600, 900), at(800)), None);
     assert_eq!(watch.note((160, 28), capturing, at(900)), None);
     assert_eq!(watch.note((160, 28), capturing, at(2000)), None);
