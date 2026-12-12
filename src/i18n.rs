@@ -844,6 +844,17 @@ strings! {
     please_wait:
         "Please wait…",
         "お待ちください…";
+    export_cancel_button:
+        "Cancel",
+        "キャンセル";
+    export_cancel_tooltip:
+        "Stop this export; nothing is left behind",
+        "このエクスポートを中止します（途中のファイルは残りません）";
+    /// The export's drive is too full: `{needed}` about the export's size,
+    /// `{free}` what's free.
+    export_no_space_template:
+        "Not enough free space for this export: it needs about {needed} (plus 500 MB spare), and {free} is free. Choose another drive or free some space.",
+        "このエクスポートに必要な空き容量がありません。約 {needed}（さらに予備 500 MB）が必要ですが、空きは {free} です。別のドライブを選ぶか、空き容量を増やしてください。";
     export_complete_header:
         "EXPORT COMPLETE",
         "エクスポート完了";

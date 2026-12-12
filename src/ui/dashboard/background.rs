@@ -79,7 +79,9 @@ impl App {
             .and_then(|rx| rx.try_recv().ok());
         if let Some(result) = export_result {
             self.export.state = match result {
-                Ok(path) => ExportState::Done(path),
+                Ok(Some(path)) => ExportState::Done(path),
+                // Cancelled: as before it started.
+                Ok(None) => ExportState::Idle,
                 Err(msg) => ExportState::Failed(msg),
             };
             self.export.result_rx = None;
@@ -215,7 +217,7 @@ impl App {
                 ctx.request_repaint_after(until_the_clock_changes(active.elapsed()));
             }
         }
-        if matches!(self.export.state, ExportState::Running) {
+        if matches!(self.export.state, ExportState::Running(_)) {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         if self.session.is_paused() {

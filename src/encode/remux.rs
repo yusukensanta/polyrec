@@ -4,6 +4,7 @@ use crate::encode::writer::{make_audio_input_type, make_audio_output_type, make_
 use crate::error::{AppError, ResultExt};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use windows::Win32::Media::MediaFoundation::{
     IMFAttributes, IMFMediaType, IMFSample, IMFSinkWriter, IMFSourceReader,
     MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
@@ -91,6 +92,69 @@ pub(crate) unsafe fn build_passthrough_sink_writer(
     }
 }
 
+/// How far an export has got, and the user's Cancel: shared between the
+/// export's thread, which moves it on with each sample it copies, and the
+/// dashboard, which shows it as a bar. A mix that clips is made twice (see
+/// `do_export_grouped`): the bar starts over for the second go.
+#[derive(Debug, Default)]
+pub struct ExportProgress {
+    /// Where the copy has got to, in 100 ns units.
+    done: AtomicI64,
+    /// The recording's length, in 100 ns units; 0 if not known.
+    total: AtomicI64,
+    cancelled: AtomicBool,
+}
+
+impl ExportProgress {
+    /// Asks the export to stop: it fails with `AppError::Cancelled` at its
+    /// next sample, and leaves nothing behind (see `export_to`).
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    /// How much is done, 0 to 1; `None` while the length isn't known.
+    pub fn fraction(&self) -> Option<f32> {
+        let total = self.total.load(Ordering::Relaxed);
+        (total > 0).then(|| {
+            (self.done.load(Ordering::Relaxed) as f64 / total as f64).clamp(0.0, 1.0) as f32
+        })
+    }
+
+    /// A copy of a recording `total` long (100 ns units, `None`: not known)
+    /// begins.
+    fn start(&self, total: Option<i64>) {
+        self.done.store(0, Ordering::Relaxed);
+        self.total.store(total.unwrap_or(0), Ordering::Relaxed);
+    }
+
+    /// The copy has got to `at` (100 ns units). The error is the user's
+    /// Cancel.
+    fn advance(&self, at: i64) -> Result<(), AppError> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(AppError::Cancelled);
+        }
+        self.done.fetch_max(at, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+/// The length of what `reader` reads, in 100 ns units, if it says.
+unsafe fn duration_hns(reader: &IMFSourceReader) -> Option<i64> {
+    use windows::Win32::Media::MediaFoundation::{MF_PD_DURATION, MF_SOURCE_READER_MEDIASOURCE};
+    use windows::Win32::System::Variant::VT_UI8;
+    unsafe {
+        let value = reader
+            .GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)
+            .ok()?;
+        let inner = &value.Anonymous.Anonymous;
+        if inner.vt != VT_UI8 {
+            return None;
+        }
+        let hns = i64::try_from(inner.Anonymous.uhVal).ok()?;
+        (hns > 0).then_some(hns)
+    }
+}
+
 /// `MF_SOURCE_READER_ANY_STREAM` / `MF_SOURCE_READER_ALL_STREAMS` as the
 /// `u32` stream index `ReadSample`/`SetStreamSelection` take (windows-rs
 /// exposes them as typed `i32` constants; both are 0xFFFFFFFE).
@@ -108,9 +172,11 @@ unsafe fn copy_passthrough_samples(
     writer: &IMFSinkWriter,
     source_to_sink: &HashMap<u32, u32>,
     total_streams: usize,
+    progress: &ExportProgress,
 ) -> Result<(), AppError> {
     unsafe {
-        for_each_sample(reader, total_streams, None, |stream, sample, _timestamp| {
+        for_each_sample(reader, total_streams, None, |stream, sample, timestamp| {
+            progress.advance(timestamp)?;
             if let Some(&sink_idx) = source_to_sink.get(&stream) {
                 writer
                     .WriteSample(sink_idx, &sample)
@@ -209,14 +275,26 @@ pub(crate) fn read_next(
     Ok(Read::Sample(actual, sample, timestamp))
 }
 
+/// `remux_with`, with no one watching: tests.
+#[cfg(test)]
 pub fn remux(
     input: &Path,
     output: &Path,
     audio_track_indices: &[usize],
 ) -> Result<PathBuf, AppError> {
+    remux_with(input, output, audio_track_indices, &ExportProgress::default())
+}
+
+/// `remux`, reporting to `progress` and stopping at its Cancel.
+pub fn remux_with(
+    input: &Path,
+    output: &Path,
+    audio_track_indices: &[usize],
+    progress: &ExportProgress,
+) -> Result<PathBuf, AppError> {
     export_to(input, output, |output| {
         let _mf = MfSession::start_mta()?;
-        unsafe { do_remux(input, output, audio_track_indices) }.map(drop)
+        unsafe { do_remux(input, output, audio_track_indices, progress) }.map(drop)
     })
 }
 
@@ -285,6 +363,7 @@ pub fn count_audio_tracks(path: &Path) -> Result<usize, AppError> {
 ///
 /// A thin wrapper over `export_grouped` with everything selected in one
 /// group.
+#[cfg(test)]
 pub fn mix_tracks(
     input: &Path,
     output: &Path,
@@ -305,18 +384,29 @@ pub fn mix_tracks(
 ///
 /// Video is always a lossless compressed passthrough copy, same as
 /// `remux`/`mix_tracks`.
+#[cfg(test)]
 pub fn export_grouped(
     input: &Path,
     output: &Path,
     groups: &[Vec<usize>],
 ) -> Result<PathBuf, AppError> {
+    export_grouped_with(input, output, groups, &ExportProgress::default())
+}
+
+/// `export_grouped`, reporting to `progress` and stopping at its Cancel.
+pub fn export_grouped_with(
+    input: &Path,
+    output: &Path,
+    groups: &[Vec<usize>],
+    progress: &ExportProgress,
+) -> Result<PathBuf, AppError> {
     if groups.iter().all(|g| g.len() <= 1) {
         let flat: Vec<usize> = groups.iter().flatten().copied().collect();
-        return remux(input, output, &flat);
+        return remux_with(input, output, &flat, progress);
     }
     export_to(input, output, |output| {
         let _mf = MfSession::start_mta()?;
-        unsafe { do_export_grouped(input, output, groups) }.map(drop)
+        unsafe { do_export_grouped(input, output, groups, progress) }.map(drop)
     })
 }
 
@@ -781,12 +871,13 @@ unsafe fn do_export_grouped(
     input: &Path,
     output: &Path,
     groups: &[Vec<usize>],
+    progress: &ExportProgress,
 ) -> Result<PathBuf, AppError> {
     unsafe {
-        let peaks = export_pass(input, output, groups, None)?;
+        let peaks = export_pass(input, output, groups, None, progress)?;
         if peaks.iter().any(|&peak| peak > i16::MAX as u32) {
             let scales: Vec<f64> = peaks.iter().map(|&peak| scale_for(peak)).collect();
-            export_pass(input, output, groups, Some(&scales))?;
+            export_pass(input, output, groups, Some(&scales), progress)?;
         }
         Ok(output.to_path_buf())
     }
@@ -800,6 +891,7 @@ unsafe fn export_pass(
     output: &Path,
     groups: &[Vec<usize>],
     scales: Option<&[f64]>,
+    progress: &ExportProgress,
 ) -> Result<Vec<u32>, AppError> {
     unsafe {
         let input_url = HSTRING::from(input);
@@ -808,6 +900,7 @@ unsafe fn export_pass(
         let probe_reader: IMFSourceReader = MFCreateSourceReaderFromURL(&input_url, None)
             .encode_ctx("MFCreateSourceReaderFromURL probe")?;
         let layout = discover_stream_layout(&probe_reader)?;
+        progress.start(duration_hns(&probe_reader));
         let video_type: IMFMediaType = probe_reader
             .GetNativeMediaType(layout.video, 0)
             .encode_ctx("GetNativeMediaType(video)")?;
@@ -819,7 +912,7 @@ unsafe fn export_pass(
         let merged = open_merge_groups(&input_url, &layout, &merge_groups, mix_rate, mix_channels)?;
 
         if passthrough_indices.is_empty() && merged.is_empty() {
-            do_remux(input, output, &[])?;
+            do_remux(input, output, &[], progress)?;
             return Ok(Vec::new());
         }
 
@@ -925,6 +1018,7 @@ unsafe fn export_pass(
             total_enabled,
             None,
             |stream, sample, timestamp| {
+                progress.advance(timestamp)?;
                 let write = writing(&mixes);
                 write_merged_until(&writer, &mut mixes, Some(timestamp), write, mix_rate)?;
                 if writing(&mixes)
@@ -999,6 +1093,7 @@ unsafe fn do_remux(
     input: &Path,
     output: &Path,
     audio_track_indices: &[usize],
+    progress: &ExportProgress,
 ) -> Result<PathBuf, AppError> {
     unsafe {
         let input_url = HSTRING::from(input);
@@ -1009,6 +1104,7 @@ unsafe fn do_remux(
             .encode_ctx("MFCreateSourceReaderFromURL")?;
 
         let layout = discover_stream_layout(&reader)?;
+        progress.start(duration_hns(&reader));
 
         // Disable all streams, then re-enable desired ones
         reader
@@ -1067,7 +1163,7 @@ unsafe fn do_remux(
 
         // ── Read / write loop ────────────────────────────────────────────────────
         let total_enabled = 1 + audio_track_indices.len();
-        copy_passthrough_samples(&reader, &writer, &source_to_sink, total_enabled)?;
+        copy_passthrough_samples(&reader, &writer, &source_to_sink, total_enabled, progress)?;
 
         writer.Finalize().encode_ctx("Finalize")?;
 

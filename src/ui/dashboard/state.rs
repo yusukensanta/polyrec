@@ -15,7 +15,8 @@ use tokio::task::JoinHandle;
 
 pub(super) enum ExportState {
     Idle,
-    Running,
+    /// With how far it has got, and its Cancel.
+    Running(std::sync::Arc<crate::encode::remux::ExportProgress>),
     Done(PathBuf),
     Failed(String),
 }
@@ -230,7 +231,9 @@ pub(super) struct ExportUi {
     /// default.
     pub mix_tracks: bool,
     pub state: ExportState,
-    pub result_rx: Option<mpsc::Receiver<Result<PathBuf, String>>>,
+    /// The running export's end: the file, or `None` if cancelled -- or
+    /// why it failed.
+    pub result_rx: Option<mpsc::Receiver<Result<Option<PathBuf>, String>>>,
 }
 
 /// Nothing to export until a recording finishes: its tracks are counted

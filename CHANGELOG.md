@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Export shows a progress bar and has a Cancel button that stops it without leaving a partial file. An export to a drive without room for it is refused before it starts, instead of failing partway.
+
 ## [v0.5.177] - 2026-12-12
 
 ### Added
