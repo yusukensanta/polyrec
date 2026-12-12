@@ -706,3 +706,51 @@ fn a_copy_for_readback_is_done_by_the_time_its_frame_is_read() {
         "the copy only started when asked for: {misses} misses"
     );
 }
+
+#[test]
+fn a_shape_fits_inside_the_recording_size_keeping_its_proportions() {
+    // A window made narrower: bars at the sides.
+    assert_eq!(fit_within((800, 600), (1920, 1080)), (1440, 1080));
+    // Made wider: bars at the top and bottom.
+    assert_eq!(fit_within((2560, 720), (1280, 720)), (1280, 360));
+    assert_eq!(fit_within((1280, 720), (1920, 1080)), (1920, 1080));
+    assert_eq!(fit_within((0, 0), (64, 64)), (64, 64));
+}
+
+/// A picture of a new shape is centred with black bars, not stretched.
+#[test]
+fn fit_bgra_letterboxes_a_new_shape() {
+    const RED: [u8; 4] = [0, 0, 0xFF, 0xFF];
+    const BLACK: [u8; 4] = [0, 0, 0, 0xFF];
+    // 2x1 red into 4x4 fits as 4x2: rows 1 and 2 red, 0 and 3 black.
+    let src: FrameBuf = RED.repeat(2).into();
+    let out = fit_bgra(src, 2, 1, 4, 4);
+    let rows: Vec<&[u8]> = out.chunks(4 * 4).collect();
+    assert_eq!(rows[0], BLACK.repeat(4));
+    assert_eq!(rows[1], RED.repeat(4));
+    assert_eq!(rows[2], RED.repeat(4));
+    assert_eq!(rows[3], BLACK.repeat(4));
+}
+
+/// Dragging a window's edge opens the capture again once, at the size it
+/// ends at; a size that's the same once made even, or tiny (minimising),
+/// changes nothing.
+#[test]
+fn a_new_size_counts_once_it_has_held() {
+    let start = std::time::Instant::now();
+    let at = |ms| start + std::time::Duration::from_millis(ms);
+    let mut watch = ResizeWatch::default();
+    let capturing = (1280, 720);
+    assert_eq!(watch.note((1281, 721), capturing, at(0)), None);
+    assert_eq!(watch.note((1300, 720), capturing, at(0)), None);
+    assert_eq!(watch.note((1400, 720), capturing, at(100)), None);
+    assert_eq!(watch.note((1600, 900), capturing, at(200)), None);
+    assert_eq!(watch.note((1600, 900), capturing, at(600)), None);
+    assert_eq!(
+        watch.note((1601, 900), capturing, at(700)),
+        Some((1600, 900))
+    );
+    assert_eq!(watch.note((1600, 900), (1600, 900), at(800)), None);
+    assert_eq!(watch.note((160, 28), capturing, at(900)), None);
+    assert_eq!(watch.note((160, 28), capturing, at(2000)), None);
+}

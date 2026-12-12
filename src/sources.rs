@@ -102,18 +102,88 @@ unsafe extern "system" fn enum_window_callback(hwnd: HWND, lparam: LPARAM) -> BO
     unsafe {
         let sources = &mut *(lparam.0 as *mut Vec<CaptureSource>);
 
-        if !IsWindowVisible(hwnd).as_bool() {
-            return BOOL(1);
+        if listable(hwnd) {
+            sources.push(capture_source_for_hwnd(hwnd));
         }
-
-        if GetWindowTextLengthW(hwnd) == 0 || hidden_from_view(hwnd) {
-            return BOOL(1);
-        }
-
-        sources.push(capture_source_for_hwnd(hwnd));
-
         BOOL(1)
     }
+}
+
+/// Whether `hwnd` is a window the source list shows: visible, titled, and
+/// not one Windows keeps from view.
+fn listable(hwnd: HWND) -> bool {
+    let shown = unsafe { IsWindowVisible(hwnd).as_bool() && GetWindowTextLengthW(hwnd) > 0 };
+    shown && !hidden_from_view(hwnd)
+}
+
+/// The process owning `hwnd`, and its exe's file name if that can be read.
+pub(crate) fn window_owner(hwnd: HWND) -> (u32, Option<String>) {
+    let mut process_id = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process_id)) };
+    let exe_name = get_exe_path(process_id).as_deref().and_then(exe_file_name);
+    (process_id, exe_name)
+}
+
+/// The windows the source list would show, front to back: `(hwnd, process
+/// id)`.
+pub(crate) fn listed_windows() -> Vec<(usize, u32)> {
+    unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let found = unsafe { &mut *(lparam.0 as *mut Vec<(usize, u32)>) };
+        if listable(hwnd) {
+            let mut process_id = 0u32;
+            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process_id)) };
+            found.push((hwnd.0 as usize, process_id));
+        }
+        BOOL(1)
+    }
+    let mut found: Vec<(usize, u32)> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&raw mut found as isize));
+    }
+    found
+}
+
+/// The window an app being recorded shows now that the one recorded is
+/// gone: a game makes a new one switching display mode or renderer, or
+/// restarting. `known`: the windows there were when the recording started,
+/// none of which can take over -- see `pick_successor`.
+pub(crate) fn successor_window(
+    pid: u32,
+    exe_name: Option<&str>,
+    known: &std::collections::HashSet<usize>,
+) -> Option<HWND> {
+    let exe_of = |pid| get_exe_path(pid).as_deref().and_then(exe_file_name);
+    pick_successor(&listed_windows(), known, pid, exe_name, exe_of)
+        .map(|hwnd| HWND(hwnd as *mut core::ffi::c_void))
+}
+
+/// Of the windows listed now (`(hwnd, process id)`, front to back), the
+/// one that takes over from a recorded window that's gone: the frontmost
+/// of the same process, or else (a restarted game is a new process) of the
+/// same exe, `exe_of` naming a process's exe. Only a window that wasn't
+/// there when the recording started (`known`, the recorded one among them)
+/// counts: closing one browser window mustn't move the recording onto
+/// another the user already had open. Never one of PolyRec's own.
+fn pick_successor(
+    windows: &[(usize, u32)],
+    known: &std::collections::HashSet<usize>,
+    pid: u32,
+    exe_name: Option<&str>,
+    exe_of: impl Fn(u32) -> Option<String>,
+) -> Option<usize> {
+    let own = std::process::id();
+    let candidates = || {
+        windows
+            .iter()
+            .filter(move |&&(hwnd, p)| !known.contains(&hwnd) && p != own)
+    };
+    if let Some(&(hwnd, _)) = candidates().find(|&&(_, p)| p == pid) {
+        return Some(hwnd);
+    }
+    let exe_name = exe_name?;
+    candidates()
+        .find(|&&(_, p)| exe_of(p).is_some_and(|exe| exe.eq_ignore_ascii_case(exe_name)))
+        .map(|&(hwnd, _)| hwnd)
 }
 
 /// Whether `hwnd` is a window Windows keeps from view (DWM "cloaks" it)
@@ -719,6 +789,65 @@ impl Drop for SingleThreadedApartment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
+
+    fn exe_of(pid: u32) -> Option<String> {
+        match pid {
+            10 | 11 => Some("Game.exe".into()),
+            20 => Some("chrome.exe".into()),
+            _ => None,
+        }
+    }
+
+    /// A game's new window takes over: its own process's first, else (it
+    /// restarted) one of the same exe; never a window there at the start.
+    #[test]
+    fn a_new_window_of_the_same_app_takes_over() {
+        let known: HashSet<usize> = [1, 2].into();
+        // Same process: frontmost new one, over the same exe's.
+        let now = [(2, 10), (3, 11), (4, 10), (5, 10)];
+        assert_eq!(
+            pick_successor(&now, &known, 10, Some("game.exe"), exe_of),
+            Some(4)
+        );
+        // Restarted: a new process of the same exe.
+        let now = [(2, 20), (6, 11)];
+        assert_eq!(
+            pick_successor(&now, &known, 10, Some("Game.exe"), exe_of),
+            Some(6)
+        );
+        // Nothing new of that app.
+        let now = [(1, 10), (2, 10), (7, 20)];
+        assert_eq!(
+            pick_successor(&now, &known, 10, Some("Game.exe"), exe_of),
+            None
+        );
+        // An exe that couldn't be read matches by process only.
+        let now = [(6, 11)];
+        assert_eq!(pick_successor(&now, &known, 10, None, exe_of), None);
+    }
+
+    /// Closing a browser window must not move the recording onto another
+    /// one the user already had open.
+    #[test]
+    fn a_window_open_at_the_start_never_takes_over() {
+        let known: HashSet<usize> = [1, 2, 3].into();
+        let now = [(2, 20), (3, 20)];
+        assert_eq!(
+            pick_successor(&now, &known, 20, Some("chrome.exe"), exe_of),
+            None
+        );
+    }
+
+    #[test]
+    fn polyrec_s_own_windows_never_take_over() {
+        let own = std::process::id();
+        let now = [(9, own)];
+        assert_eq!(
+            pick_successor(&now, &HashSet::new(), own, None, exe_of),
+            None
+        );
+    }
 
     /// Windows kept from view that nobody would pick are left out; one on
     /// another virtual desktop (hidden by the shell) and an uncloaked one stay.

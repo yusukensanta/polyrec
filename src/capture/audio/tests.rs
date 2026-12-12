@@ -102,6 +102,7 @@ async fn a_track_waits_for_a_device_in_silence_and_reports_the_gap() {
         ctrl.lost_sources(),
         crate::capture::LostSources {
             video: false,
+            video_interrupted: false,
             audio: vec![],
             audio_interrupted: vec![track],
         }
