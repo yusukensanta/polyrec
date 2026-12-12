@@ -18,6 +18,7 @@
 //! 0.5.172, ten releases on.
 
 pub mod boxes;
+pub mod chapters;
 pub mod muxer;
 pub mod nal;
 mod read;
@@ -41,6 +42,8 @@ pub fn finish(
 ) -> Result<PathBuf, AppError> {
     match soft_remux::finish_in_place(temp) {
         InPlace::Finished | InPlace::KeptFragmented => {
+            // Its markers are chapters in it by now (see `chapters`).
+            chapters::remove(temp);
             into_reserved(reserve()?, |dest| move_over(temp, dest))
         }
         InPlace::NotOurs => Err(AppError::Encode(format!(

@@ -1017,3 +1017,95 @@ fn a_recording_cut_off_reads_back_to_its_last_fragment() {
         );
     }
 }
+
+/// The chapters in the finished file at `path`: `(start in 100 ns,
+/// title)` from its `moov/udta/chpl`, none without one.
+fn chapters_in(path: &Path) -> Vec<(u64, String)> {
+    use super::boxes::tests::{be64, boxes, children, find};
+    let data = std::fs::read(path).unwrap();
+    let top = boxes(&data);
+    let moov_children = children(find(&top, "moov"), 0);
+    let Some(udta) = moov_children.iter().find(|b| b.kind == "udta") else {
+        return Vec::new();
+    };
+    let inside = children(udta, 0);
+    let chpl = find(&inside, "chpl").body;
+    assert_eq!(chpl[0], 1, "chpl version 1");
+    let mut at = 9;
+    (0..chpl[8])
+        .map(|_| {
+            let start = be64(chpl, at);
+            let len = usize::from(chpl[at + 8]);
+            let title = String::from_utf8(chpl[at + 9..at + 9 + len].to_vec()).unwrap();
+            at += 9 + len;
+            (start, title)
+        })
+        .collect()
+}
+
+fn marker(millis: u64, title: &str) -> super::chapters::Chapter {
+    super::chapters::Chapter {
+        at: Duration::from_millis(millis),
+        title: title.to_owned(),
+    }
+}
+
+/// Markers set while recording are chapters in the file Stop finishes,
+/// and the sidecar that held them goes once it's saved.
+#[test]
+fn markers_become_chapters_at_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let temp = dir.path().join("app_recording_1.tmp.mp4");
+    let _mf = MfSession::start_mta().unwrap();
+    let writer = RecordingWriter::new(&temp, &params()).expect("writer");
+    writer.begin_writing().unwrap();
+    record_frames(&writer, 90, false);
+    // As the dashboard sets them: on the sidecar, before the finish.
+    super::chapters::append(&temp, &marker(500, "Marker 1")).unwrap();
+    super::chapters::append(&temp, &marker(1_250, "マーカー 2")).unwrap();
+    writer.finalize().expect("finalize");
+
+    let dest = dir.path().join("app.mp4");
+    let saved = super::finish(&temp, || {
+        std::fs::write(&dest, b"").unwrap();
+        Ok(dest.clone())
+    })
+    .expect("finish");
+    assert_eq!(
+        chapters_in(&saved),
+        [
+            (5_000_000, "Marker 1".to_owned()),
+            (12_500_000, "マーカー 2".to_owned())
+        ]
+    );
+    assert!(!super::chapters::sidecar(&temp).exists(), "sidecar removed");
+    assert_holds_three_seconds_of_everything(&read_back(&saved));
+}
+
+/// A recording cut off keeps its markers: the finish at the next start
+/// reads them from the sidecar.
+#[test]
+fn markers_survive_a_recording_cut_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let temp = dir.path().join("app_recording_1.tmp.mp4");
+    record_fragmented(&temp);
+    super::chapters::append(&temp, &marker(2_000, "Marker 1")).unwrap();
+    assert_eq!(
+        super::soft_remux::finish_in_place(&temp),
+        super::soft_remux::InPlace::Finished
+    );
+    assert_eq!(chapters_in(&temp), [(20_000_000, "Marker 1".to_owned())]);
+}
+
+/// No markers, no `udta`: the file is what it always was.
+#[test]
+fn no_markers_no_chapters() {
+    let dir = tempfile::tempdir().unwrap();
+    let temp = dir.path().join("app_recording_1.tmp.mp4");
+    record_fragmented(&temp);
+    assert_eq!(
+        super::soft_remux::finish_in_place(&temp),
+        super::soft_remux::InPlace::Finished
+    );
+    assert!(chapters_in(&temp).is_empty());
+}

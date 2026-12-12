@@ -154,6 +154,10 @@ pub struct HotkeyConfig {
     /// Saves the last `highlight.buffer_seconds` of the Highlight buffer to a
     /// file — only takes effect while Highlight buffering is active.
     pub save_highlight: String,
+    /// Marks the moment as a chapter in the recording (see
+    /// `encode::fmp4::chapters`). Empty: not bound, the default -- a bound
+    /// key is taken from every other app, and F7-F10 are in use.
+    pub marker: String,
 }
 
 impl Default for HotkeyConfig {
@@ -163,6 +167,7 @@ impl Default for HotkeyConfig {
             pause: "F8".into(),
             toggle_overlay: "F7".into(),
             save_highlight: "F10".into(),
+            marker: String::new(),
         }
     }
 }

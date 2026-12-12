@@ -35,6 +35,7 @@ pub(super) fn stuck_recording() -> ActiveCapture {
         hwnd: 0,
         kind: CaptureKind::Window,
         fps: LiveFps::new(60),
+        markers: 0,
     }
 }
 
@@ -865,4 +866,46 @@ async fn pausing_then_resuming_highlight_buffering_does_not_orphan_segment_files
         .expect("was buffering")
         .await
         .expect("stopping panicked");
+}
+
+/// A marker goes on the recording's sidecar at once, numbered; with no
+/// recording there's nothing to mark, and a file holds 255 at most.
+#[tokio::test]
+async fn markers_go_on_the_recordings_sidecar() {
+    use crate::encode::fmp4::chapters;
+    let dir = tempfile::tempdir().unwrap();
+    let mut sm = SessionManager::new();
+    assert!(matches!(
+        sm.add_marker(|n| format!("M{n}")),
+        MarkerOutcome::NotRecording
+    ));
+
+    let mut active = stuck_recording();
+    active.output_path = dir.path().join("game_recording_1.tmp.mp4");
+    let recording = active.output_path.clone();
+    sm.active = Some(active);
+    sm.state = SessionState::Recording;
+    assert!(matches!(
+        sm.add_marker(|n| format!("M{n}")),
+        MarkerOutcome::Added { n: 1, .. }
+    ));
+    assert!(matches!(
+        sm.add_marker(|n| format!("M{n}")),
+        MarkerOutcome::Added { n: 2, .. }
+    ));
+    let titles: Vec<String> = chapters::read(&recording)
+        .into_iter()
+        .map(|c| c.title)
+        .collect();
+    assert_eq!(titles, ["M1", "M2"]);
+
+    sm.active.as_mut().unwrap().markers = chapters::MAX_CHAPTERS;
+    assert!(matches!(
+        sm.add_marker(|n| format!("M{n}")),
+        MarkerOutcome::Full
+    ));
+    assert_eq!(chapters::read(&recording).len(), 2);
+    // As `stop_returns_at_once_even_with_a_stuck_recorder`: the stuck
+    // recorder is never cleaned up.
+    std::mem::forget(sm);
 }

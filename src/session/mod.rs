@@ -92,6 +92,23 @@ pub struct ActiveCapture {
     /// `effective_fps` and `LiveFps`). What the fps-shortfall check measures
     /// against.
     pub fps: LiveFps,
+    /// Markers set so far -- see `SessionManager::add_marker`.
+    markers: usize,
+}
+
+/// What `SessionManager::add_marker` did.
+#[derive(Debug)]
+pub enum MarkerOutcome {
+    /// Marker `n` of this recording, `at` into it.
+    Added {
+        n: usize,
+        at: Duration,
+    },
+    /// No recording to mark (Highlight buffering isn't one).
+    NotRecording,
+    /// The file holds no more (`chapters::MAX_CHAPTERS`).
+    Full,
+    Failed(std::io::Error),
 }
 
 impl ActiveCapture {
@@ -182,6 +199,36 @@ impl SessionManager {
         self.active.as_ref()
     }
 
+    /// Marks this moment of the recording, paused or not, as a chapter of
+    /// the saved file: on the recording's sidecar now, so a crash keeps it
+    /// (see `encode::fmp4::chapters`). `title` names marker `n`.
+    pub fn add_marker(&mut self, title: impl FnOnce(usize) -> String) -> MarkerOutcome {
+        use crate::encode::fmp4::chapters;
+        let Some(active) = self.active.as_mut() else {
+            return MarkerOutcome::NotRecording;
+        };
+        if active.markers >= chapters::MAX_CHAPTERS {
+            return MarkerOutcome::Full;
+        }
+        let n = active.markers + 1;
+        let at = active.elapsed();
+        let chapter = chapters::Chapter {
+            at,
+            title: title(n),
+        };
+        match chapters::append(&active.output_path, &chapter) {
+            Ok(()) => {
+                active.markers = n;
+                tracing::info!("marker {n} at {at:?}");
+                MarkerOutcome::Added { n, at }
+            }
+            Err(e) => {
+                tracing::warn!("couldn't add marker {n} ({e})");
+                MarkerOutcome::Failed(e)
+            }
+        }
+    }
+
     fn apply(&mut self, action: SessionAction) -> bool {
         match transition(&self.state, &action) {
             Some(next) => {
@@ -256,6 +303,7 @@ impl SessionManager {
             hwnd: source.hwnd,
             kind: source.kind,
             fps,
+            markers: 0,
         });
         self.apply(SessionAction::Start);
 

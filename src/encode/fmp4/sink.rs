@@ -201,7 +201,12 @@ impl Shared {
         let writing = self.writing.take().ok_or(MF_E_SINK_NO_SAMPLES_PROCESSED)?;
         let muxed = writing.muxer.finish().map_err(failed)?;
         let mut file = muxed.out.into_inner().map_err(|e| failed(e.error()))?;
-        if let Err(e) = soft_remux::complete(&mut file, &muxed.head, &muxed.index) {
+        if let Err(e) = soft_remux::complete(
+            &mut file,
+            &muxed.head,
+            &muxed.index,
+            &super::chapters::read(&self.path),
+        ) {
             tracing::warn!(
                 "couldn't finish {} in place ({e}); it's kept fragmented",
                 self.path.display()

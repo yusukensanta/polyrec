@@ -87,7 +87,17 @@ fn highlight_and_save_highlight_hotkey_missing_from_toml_fall_back_to_defaults()
     assert!(!parsed.highlight.enabled);
     assert_eq!(parsed.highlight.buffer_seconds, 120);
     assert_eq!(parsed.hotkeys.save_highlight, "F10");
+    assert_eq!(parsed.hotkeys.marker, "", "no marker key unless chosen");
     assert_eq!(parsed.audio_gain("any-device-id"), 1.0);
+}
+
+#[test]
+fn a_chosen_marker_key_round_trips() {
+    let mut c = Config::default();
+    assert_eq!(c.hotkeys.marker, "");
+    c.hotkeys.marker = "CTRL+F10".into();
+    let parsed: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+    assert_eq!(parsed.hotkeys.marker, "CTRL+F10");
 }
 
 #[test]
