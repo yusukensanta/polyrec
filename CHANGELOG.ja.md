@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+### 追加
+
+- インストーラー、polyrec.exe、新しい NOTICE ファイルに著作権表示「Copyright © 2026 yusukensanta」が入りました（各 exe のプロパティ > 詳細に表示されます）。NOTICE は zip とインストーラーで LICENSE と一緒に配布されます。
+
 ## [v0.5.180] - 2026-12-13
 
 ### 修正

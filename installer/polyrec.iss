@@ -11,6 +11,8 @@
 #define MyAppPublisher "yusukensanta"
 #define MyAppURL "https://github.com/yusukensanta/polyrec"
 #define MyAppExeName "polyrec.exe"
+; Same line as in NOTICE (build.rs reads it from there for polyrec.exe).
+#define MyAppCopyright "Copyright © 2026 yusukensanta"
 
 #ifndef MyAppVersion
   #define MyAppVersion "0.0.0"
@@ -30,6 +32,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
+AppCopyright={#MyAppCopyright}
 AppSupportURL={#MyAppURL}/issues
 AppUpdatesURL={#MyAppURL}/releases
 DefaultDirName={autopf}\{#MyAppName}
@@ -70,6 +73,7 @@ Source: "{#AppExe}"; DestDir: "{app}"; DestName: "{#MyAppExeName}"; Flags: ignor
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.ja.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\NOTICE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\fonts\OFL.txt"; DestDir: "{app}"; DestName: "LICENSE-IBM-Plex.txt"; Flags: ignoreversion
 
 [Icons]
