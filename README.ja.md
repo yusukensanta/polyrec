@@ -56,4 +56,4 @@ OBS は PolyRec にできることをすべてこなし、シーン、配信、�
 
 ## ライセンス
 
-Apache-2.0 — [LICENSE](LICENSE) をご覧ください。
+Apache-2.0 — [LICENSE](LICENSE) と [NOTICE](NOTICE) をご覧ください。

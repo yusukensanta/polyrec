@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The installer, polyrec.exe and a new NOTICE file now carry the copyright line "Copyright © 2026 yusukensanta" (shown in each exe's Properties > Details). NOTICE ships in the zip and the installer next to LICENSE.
+
 ## [v0.5.180] - 2026-12-13
 
 ### Fixed
