@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.5.183] - 2026-12-26
+
 ### Changed
 
 - Updated the UI toolkit (egui/eframe 0.38.1) and the zip, tracing and tracing-subscriber libraries to their latest releases.
