@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+### 変更
+
+- UI ツールキット (egui/eframe 0.38.1) と、zip・tracing・tracing-subscriber ライブラリを最新版に更新しました。
+
 ## [v0.5.182] - 2026-12-25
 
 ### 追加
