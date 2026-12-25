@@ -57,7 +57,9 @@ impl App {
             .inner_margin(SPACE_GROUP)
             .show(ui, |ui| {
                 ui.horizontal_top(|ui| {
-                    let dismiss_width = 24.0;
+                    // The button and the gap before it: less, and a text that
+                    // wraps pushes the whole panel off the window's edge.
+                    let dismiss_width = ui.spacing().interact_size.x + ui.spacing().item_spacing.x;
                     ui.allocate_ui(
                         egui::vec2(ui.available_width() - dismiss_width, 0.0),
                         |ui| {
@@ -135,6 +137,9 @@ impl App {
     /// saved there (`output_dir_problem`) and saves the config.
     fn set_output_dir(&mut self, dir: PathBuf, s: &'static Strings) {
         self.output_dir_problem = output_dir_problem(&dir);
+        if dir != self.config.output_dir {
+            self.auto_delete_folder_changed(s);
+        }
         self.config.output_dir = dir;
         self.refresh_recent();
         self.save_config_or_report(s);
@@ -427,6 +432,8 @@ impl App {
         if let Some(problem) = self.output_dir_problem {
             ui.label(caption(output_dir_problem_text(problem, s), pal().warn));
         }
+        ui.add_space(SPACE_TIGHT);
+        self.render_auto_delete_button(ui, s);
 
         ui.add_space(SPACE_NORMAL);
         let checkbox_response = ui
@@ -490,8 +497,16 @@ impl App {
                             text.push_str(&left);
                             low |= short;
                         }
+                        if let Some(percent) = self.free_space.nearly_full {
+                            text.push_str("  ·  ");
+                            text.push_str(
+                                &s.drive_used_template
+                                    .replace("{percent}", &percent.to_string()),
+                            );
+                            low = true;
+                        }
                         let color = if low { pal().warn } else { pal().text_muted };
-                        ui.label(caption(text, color));
+                        ui.add(egui::Label::new(caption(text, color)).wrap());
                         first = false;
                     }
 

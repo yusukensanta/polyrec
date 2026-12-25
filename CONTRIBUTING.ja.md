@@ -111,6 +111,7 @@ polyrec/
 │   ├── types.rs                 # 共有の型: CaptureSource、AudioDevice、VideoFrame、...
 │   ├── sources.rs               # ウィンドウ/モニター/プロセスの列挙、exe 名/アイコン
 │   ├── disk_space.rs            # ディスク空き容量のチェック + 定期的な監視
+│   ├── retention.rs             # 自動削除: 上限を超えた録画の選び出しと削除
 │   ├── recording_naming.rs      # 完成したファイルの命名（プロセス名 / カスタム接頭辞 + 連番）
 │   ├── update_check.rs          # GitHub Releases によるバージョン確認
 │   ├── self_update.rs           # 検証付きダウンロード + インプレース更新 / インストーラーの起動

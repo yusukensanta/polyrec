@@ -391,7 +391,7 @@ impl App {
     /// `FreeSpaceCache`); its answer is taken here on a later frame. While
     /// recording it also reads the file's size, every second, for the size
     /// shown under the timer.
-    pub(super) fn refresh_free_space(&mut self, ctx: &egui::Context) {
+    pub(super) fn refresh_free_space(&mut self, ctx: &egui::Context, s: &'static Strings) {
         const FREE_SPACE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3);
         const WHILE_RECORDING: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -402,7 +402,25 @@ impl App {
                     // An answer for a folder since changed would show the
                     // old drive's number: dropped, the new folder is due.
                     if probe.dir == self.config.output_dir {
-                        self.free_space.bytes = probe.free;
+                        self.free_space.bytes = probe.space.map(|space| space.free);
+                        // A probe that failed says nothing either way.
+                        if let Some(space) = probe.space {
+                            self.free_space.nearly_full = space.nearly_full();
+                            if let Some(percent) = super::auto_delete::say_nearly_full(
+                                &mut self.free_space.nearly_full_said,
+                                &probe.dir,
+                                space.nearly_full(),
+                            ) {
+                                self.notices.push(
+                                    s.notice_drive_nearly_full_template
+                                        .replace("{percent}", &percent.to_string())
+                                        .replace(
+                                            "{free}",
+                                            &super::widgets::format_bytes(space.free),
+                                        ),
+                                );
+                            }
+                        }
                         self.free_space.checked_dir = Some(probe.dir);
                     }
                     if probe.file.is_some() {

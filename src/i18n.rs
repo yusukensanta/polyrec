@@ -395,6 +395,88 @@ strings! {
     free_space_prefix:
         "Free: ",
         "空き容量: ";
+    /// After the free space, once the drive is nearly full.
+    drive_used_template:
+        "drive {percent}% used",
+        "ドライブ使用率 {percent}%";
+    notice_drive_nearly_full_template:
+        "The recording drive is nearly full: {percent}% used, {free} free.",
+        "録画先のドライブの空きが残りわずかです（使用率 {percent}%、空き {free}）。";
+
+    // Auto-delete: the button under the output folder, and its pop-up
+    auto_delete_button_off:
+        "Auto-delete: OFF",
+        "自動削除: オフ";
+    auto_delete_button_drive_template:
+        "Auto-delete: over {n}% of the drive",
+        "自動削除: ドライブの{n}%を超えた分";
+    auto_delete_button_files_template:
+        "Auto-delete: over {n} recordings",
+        "自動削除: {n}件を超えた分";
+    auto_delete_tooltip:
+        "Permanently delete the oldest recordings once they pass a limit you choose",
+        "録画が指定した上限を超えたら、古いものから完全に削除します";
+    auto_delete_title:
+        "Auto-delete old recordings",
+        "古い録画の自動削除";
+    auto_delete_mode_off:
+        "Off",
+        "オフ";
+    auto_delete_mode_drive:
+        "Drive %",
+        "ドライブの割合";
+    auto_delete_mode_files:
+        "Number of files",
+        "ファイル数";
+    auto_delete_drive_label:
+        "Recordings may take up to:",
+        "録画に使う容量の上限:";
+    auto_delete_files_label:
+        "Recordings to keep:",
+        "残す録画の数:";
+    auto_delete_explanation:
+        "Runs when PolyRec starts and after each recording, oldest first. The newest recording, Highlight clips, exports and files you renamed are never deleted.",
+        "PolyRec の起動時と録画の保存後に、古いものから削除します。最新の録画、ハイライト、エクスポートしたファイル、名前を変更したファイルは削除しません。";
+    auto_delete_next_button:
+        "Next",
+        "次へ";
+    auto_delete_checking:
+        "Checking…",
+        "確認中…";
+    auto_delete_turn_off_button:
+        "Turn off",
+        "オフにする";
+    auto_delete_cancel_button:
+        "Cancel",
+        "キャンセル";
+    auto_delete_back_button:
+        "Back",
+        "戻る";
+    /// What agreeing deletes right away: "{count}" recordings, "{size}".
+    auto_delete_now_template:
+        "Recordings deleted now: {count} ({size})",
+        "今すぐ削除される録画: {count}件（{size}）";
+    auto_delete_nothing_now:
+        "Nothing is over this limit yet, so nothing is deleted now.",
+        "まだ上限を超えていないため、今は何も削除されません。";
+    auto_delete_permanent:
+        "Deleted recordings don't go to the Recycle Bin and can't be restored.",
+        "削除した録画はごみ箱に入らず、元に戻せません。";
+    auto_delete_agree_button:
+        "Delete and turn on",
+        "削除してオンにする";
+    auto_delete_turn_on_button:
+        "Turn on",
+        "オンにする";
+    auto_delete_check_failed_prefix:
+        "Couldn't look at the recordings: ",
+        "録画を確認できませんでした: ";
+    notice_auto_deleted_template:
+        "Auto-delete removed old recordings: {count} ({size})",
+        "古い録画を自動削除しました: {count}件（{size}）";
+    notice_auto_delete_folder_changed:
+        "Auto-delete was turned off because the output folder changed. Turn it on again to use it for the new folder.",
+        "出力フォルダーが変わったため、自動削除をオフにしました。新しいフォルダーでも使うには、もう一度オンにしてください。";
     /// How long the free space lasts at the current quality, after the free
     /// space: "{h}" hours and "{m}" minutes.
     time_left_hours_template:

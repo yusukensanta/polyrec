@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Auto-delete (off by default): permanently delete the oldest recordings once they take more than a chosen share of the drive, or number more than a chosen count. PolyRec says how many it deletes right away and asks before a limit takes effect. Highlight clips, the newest recording and renamed files are never deleted.
+- The free-space line and a notice now warn when 90% or more of the recording drive is used.
+
+### Fixed
+
+- A long notice no longer pushes the panel's right side past the window's edge.
+
 ## [v0.5.181] - 2026-12-14
 
 ### Added

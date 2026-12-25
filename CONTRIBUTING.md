@@ -111,6 +111,7 @@ polyrec/
 │   ├── types.rs                 # Shared types: CaptureSource, AudioDevice, VideoFrame, ...
 │   ├── sources.rs               # Window/monitor/process enumeration, exe names/icons
 │   ├── disk_space.rs            # Free-disk-space check + periodic guard
+│   ├── retention.rs             # Auto-delete: which recordings are over the limit, and deleting them
 │   ├── recording_naming.rs      # Finished-file naming (process name / custom prefix + sequence)
 │   ├── update_check.rs          # GitHub Releases version check
 │   ├── self_update.rs           # Verified download + in-place update / installer launch

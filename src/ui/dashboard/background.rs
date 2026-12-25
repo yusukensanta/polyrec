@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 
 impl App {
     pub(super) fn poll_background_work(&mut self, ctx: &egui::Context, s: &'static Strings) {
-        self.refresh_free_space(ctx);
+        self.refresh_free_space(ctx, s);
         self.refresh_sources_and_audio_if_due(ctx);
         self.poll_self_update_result(ctx);
 
@@ -162,6 +162,7 @@ impl App {
                     self.export.result_rx = None;
                     self.last_recording.saved = Some(path);
                     self.refresh_recent();
+                    self.auto_delete_is_due();
                     let lost = std::mem::take(&mut self.finalizing.lost_sources);
                     if let Some(why) = gave_up {
                         self.notices.push(recording_gave_up_message(s, &why));
@@ -197,6 +198,8 @@ impl App {
                 self.start_recording_with_source(source);
             }
         }
+        // After the queued start above: deleting waits for that one too.
+        self.poll_auto_delete(ctx, s);
     }
 
     pub(super) fn request_repaints(&self, ctx: &egui::Context) {

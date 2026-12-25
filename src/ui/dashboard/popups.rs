@@ -253,7 +253,7 @@ impl App {
                 self.recording_hotkey = None;
                 self.hotkey_capture_warning = None;
             }
-            Popup::Audio | Popup::None => {}
+            Popup::Audio | Popup::AutoDelete | Popup::None => {}
         }
     }
 

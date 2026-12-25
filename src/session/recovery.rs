@@ -119,7 +119,7 @@ fn remove_cut_off_finish(partial: &Path, reserved: &Path) -> bool {
 
 /// `path` opened for this process alone, to be removed: not if anything
 /// else has it open. A link is opened itself, not what it points to.
-fn open_alone(path: &Path) -> Option<std::fs::File> {
+pub(crate) fn open_alone(path: &Path) -> Option<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows::Win32::Storage::FileSystem::{
         DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ,
@@ -133,7 +133,7 @@ fn open_alone(path: &Path) -> Option<std::fs::File> {
 }
 
 /// Marks `file` (opened by `open_alone`) to be removed once it's closed.
-fn remove_when_closed(file: &std::fs::File) -> bool {
+pub(crate) fn remove_when_closed(file: &std::fs::File) -> bool {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Storage::FileSystem::{
