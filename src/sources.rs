@@ -902,6 +902,38 @@ mod tests {
         .unwrap();
     }
 
+    /// Whether `pid` is a process that hasn't exited. Being able to open it
+    /// isn't enough: an exited process can still be opened for as long as
+    /// any program holds a handle to it, but no longer has an exe path.
+    fn is_running(pid: u32) -> bool {
+        use windows::Win32::Foundation::STILL_ACTIVE;
+        use windows::Win32::System::Threading::GetExitCodeProcess;
+        unsafe {
+            let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                return false;
+            };
+            let handle = Owned::new(handle);
+            let mut code = 0;
+            GetExitCodeProcess(*handle, &mut code).is_ok() && code == STILL_ACTIVE.0 as u32
+        }
+    }
+
+    #[test]
+    fn an_exited_process_someone_still_holds_open_is_not_running() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/c", "exit"])
+            .spawn()
+            .unwrap();
+        child.wait().unwrap();
+        // `child` keeps its handle until dropped, so the pid still opens.
+        let opened = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, child.id()) }
+            .map(|h| unsafe { Owned::new(h) });
+        assert!(opened.is_ok(), "the exited process should still open");
+        assert_eq!(get_exe_path(child.id()), None);
+        assert!(!is_running(child.id()));
+        assert!(is_running(std::process::id()));
+    }
+
     /// The previous implementation needed PROCESS_QUERY_INFORMATION |
     /// PROCESS_VM_READ (for GetModuleFileNameExW). Integrity-level and
     /// protected-process rules deny VM_READ far more often than
@@ -934,10 +966,7 @@ mod tests {
                 // A process can exit between the two calls -- only a pid
                 // that's still around afterwards counts as a regression.
                 if old_access_ok && get_exe_path(pid).is_none() {
-                    let still_running = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-                        .map(|h| Owned::new(h))
-                        .is_ok();
-                    assert!(!still_running, "get_exe_path lost pid {pid}");
+                    assert!(!is_running(pid), "get_exe_path lost pid {pid}");
                 }
                 checked += old_access_ok as u32;
                 if Process32NextW(*snapshot, &mut entry).is_err() {
