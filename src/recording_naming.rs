@@ -154,6 +154,42 @@ pub fn reserve_recovered_recording_path(
     )
 }
 
+/// Whether `name` is one PolyRec gives a finished recording: `<app>_<stamp>`
+/// or `<app>_<stamp>_recovered`, either numbered from `_2` if that was taken,
+/// or with `prefix`, `<prefix>_NNN`. For auto-delete (`crate::retention`),
+/// so anything not quite like that isn't one.
+pub fn is_recording_name(name: &str, prefix: Option<&str>) -> bool {
+    let Some(stem) = name.strip_suffix(".mp4") else {
+        return false;
+    };
+    if let Some(number) = prefix
+        .and_then(|prefix| stem.strip_prefix(prefix))
+        .and_then(|rest| rest.strip_prefix('_'))
+        && number
+            .parse::<u32>()
+            .is_ok_and(|n| n >= 1 && format!("{n:03}") == number)
+    {
+        return true;
+    }
+    let stem = match stem.rsplit_once('_') {
+        Some((base, number))
+            if number
+                .parse::<u32>()
+                .is_ok_and(|n| n >= 2 && n.to_string() == number) =>
+        {
+            base
+        }
+        _ => stem,
+    };
+    let stem = stem.strip_suffix("_recovered").unwrap_or(stem);
+    stem.rsplit_once('_').is_some_and(|(app, stamp)| {
+        !app.is_empty()
+            && sanitize_filename_component(app) == app
+            && jiff::civil::DateTime::strptime("%Y-%m-%d-%H-%M-%S", stamp)
+                .is_ok_and(|at| file_stamp(at) == stamp)
+    })
+}
+
 /// Creates the first of `stems` no file in `dir` has yet, empty.
 fn reserve_first(dir: &Path, stems: impl Iterator<Item = String>) -> std::io::Result<PathBuf> {
     for stem in stems {
@@ -180,6 +216,54 @@ fn reserve_first(dir: &Path, stems: impl Iterator<Item = String>) -> std::io::Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_names_polyrec_gives_are_recognised() {
+        let dir = tempfile::tempdir().unwrap();
+        let custom = RecordingNaming::CustomPrefix("My Stream".into());
+        for naming in [RecordingNaming::ProcessName, custom] {
+            // Twice in one second: the second is numbered.
+            for _ in 0..2 {
+                let path = reserve_finished_recording_path(&naming, "my_game", dir.path()).unwrap();
+                let name = path.file_name().unwrap().to_str().unwrap();
+                assert!(is_recording_name(name, Some("My_Stream")), "{name}");
+            }
+        }
+        for _ in 0..2 {
+            let at = jiff::civil::date(2026, 7, 17).at(14, 18, 11, 0);
+            let path = reserve_recovered_recording_path("game", at, dir.path()).unwrap();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            assert!(is_recording_name(name, None), "{name}");
+        }
+    }
+
+    #[test]
+    fn other_names_are_not_taken_for_a_recordings() {
+        for name in [
+            "holiday.mp4",
+            "2026-07-17-14-18-11.mp4",
+            "_2026-07-17-14-18-11.mp4",
+            "game_2026-07-17.mp4",
+            "game_2026-13-17-14-18-11.mp4",
+            "game_2026-07-17-14-18-11.tmp.mp4",
+            "game_2026-07-17-14-18-11.mkv",
+            "game_2026-07-17-14-18-11 best.mp4",
+            "game_2026-07-17-14-18-11_keep.mp4",
+            "game_2026-07-17-14-18-11_1.mp4",
+            "my game_2026-07-17-14-18-11.mp4",
+            "Other_001.mp4",
+            "MyStream_1.mp4",
+            "MyStream_000.mp4",
+            "MyStream_0012.mp4",
+            "MyStream_+12.mp4",
+            "MyStream_final.mp4",
+        ] {
+            assert!(!is_recording_name(name, Some("MyStream")), "{name}");
+        }
+        // A number after a prefix no longer set says nothing.
+        assert!(is_recording_name("MyStream_001.mp4", Some("MyStream")));
+        assert!(!is_recording_name("MyStream_001.mp4", None));
+    }
 
     #[test]
     fn sanitize_filename_component_replaces_invalid_chars() {

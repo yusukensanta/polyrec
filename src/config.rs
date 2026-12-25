@@ -117,6 +117,8 @@ pub struct Config {
     /// `session::recovery::Recovery::left`) that the user was already told
     /// about: each is reported once, not at every start.
     pub noted_leftovers: Vec<String>,
+    /// Deleting the oldest recordings over a limit (see `crate::retention`).
+    pub auto_delete: AutoDeleteConfig,
 }
 
 /// What `Config::last_source` knows a source by: handles change with every
@@ -168,6 +170,72 @@ impl Default for HotkeyConfig {
             toggle_overlay: "F7".into(),
             save_highlight: "F10".into(),
             marker: String::new(),
+        }
+    }
+}
+
+/// What the auto-delete limits can be set to.
+pub const AUTO_DELETE_PERCENT: std::ops::RangeInclusive<u32> = 1..=90;
+pub const AUTO_DELETE_FILES: std::ops::RangeInclusive<u32> = 1..=9999;
+
+/// Auto-delete's limit. Both numbers are kept whichever is used.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct AutoDeleteConfig {
+    pub mode: AutoDeleteMode,
+    /// The share of the drive recordings may take, in percent.
+    pub drive_percent: u32,
+    /// How many recordings to keep.
+    pub files: u32,
+}
+
+impl Default for AutoDeleteConfig {
+    fn default() -> Self {
+        Self {
+            mode: AutoDeleteMode::default(),
+            drive_percent: 20,
+            files: 50,
+        }
+    }
+}
+
+/// Which limit auto-delete goes by, stored as "drive" | "files" | "off".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AutoDeleteMode {
+    /// `AutoDeleteConfig::drive_percent`.
+    Drive,
+    /// `AutoDeleteConfig::files`.
+    Files,
+    /// Nothing is deleted: also for a value this version doesn't know.
+    #[default]
+    #[serde(other)]
+    Off,
+}
+
+/// The limit recordings are deleted over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoDeleteLimit {
+    DrivePercent(u32),
+    Files(u32),
+}
+
+impl AutoDeleteConfig {
+    /// The limit in use, `None` while off. A number edited by hand to
+    /// something the settings don't offer (0 files) is brought into range.
+    pub fn limit(&self) -> Option<AutoDeleteLimit> {
+        let within =
+            |n: u32, range: std::ops::RangeInclusive<u32>| n.clamp(*range.start(), *range.end());
+        match self.mode {
+            AutoDeleteMode::Off => None,
+            AutoDeleteMode::Drive => Some(AutoDeleteLimit::DrivePercent(within(
+                self.drive_percent,
+                AUTO_DELETE_PERCENT,
+            ))),
+            AutoDeleteMode::Files => Some(AutoDeleteLimit::Files(within(
+                self.files,
+                AUTO_DELETE_FILES,
+            ))),
         }
     }
 }
@@ -422,6 +490,7 @@ impl Default for Config {
             custom_recording_prefix: String::new(),
             last_source: None,
             noted_leftovers: Vec::new(),
+            auto_delete: AutoDeleteConfig::default(),
         }
     }
 }
@@ -592,6 +661,8 @@ impl Config {
                 fixed.display()
             );
             self.output_dir = fixed;
+            // Agreed to for the other folder, not this one.
+            self.auto_delete.mode = AutoDeleteMode::Off;
         }
     }
 

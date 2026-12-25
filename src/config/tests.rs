@@ -27,6 +27,61 @@ fn the_window_comes_back_at_its_size_unless_that_size_is_unusable() {
 use super::*;
 use tempfile::tempdir;
 
+#[test]
+fn auto_delete_is_off_unless_turned_on_and_round_trips() {
+    let old: Config = toml::from_str("").unwrap();
+    assert_eq!(old.auto_delete.limit(), None);
+    for (mode, limit) in [
+        (AutoDeleteMode::Off, None),
+        (
+            AutoDeleteMode::Drive,
+            Some(AutoDeleteLimit::DrivePercent(35)),
+        ),
+        (AutoDeleteMode::Files, Some(AutoDeleteLimit::Files(7))),
+    ] {
+        let config = Config {
+            auto_delete: AutoDeleteConfig {
+                mode,
+                drive_percent: 35,
+                files: 7,
+            },
+            ..Config::default()
+        };
+        let parsed: Config = toml::from_str(&toml::to_string_pretty(&config).unwrap()).unwrap();
+        assert_eq!(parsed.auto_delete, config.auto_delete);
+        assert_eq!(parsed.auto_delete.limit(), limit);
+    }
+}
+
+#[test]
+fn auto_delete_reads_an_unknown_mode_as_off_and_keeps_limits_in_range() {
+    let read = |text| toml::from_str::<AutoDeleteConfig>(text).unwrap().limit();
+    assert_eq!(read("mode = \"age\""), None);
+    assert_eq!(
+        read("mode = \"files\"\nfiles = 0"),
+        Some(AutoDeleteLimit::Files(1))
+    );
+    assert_eq!(
+        read("mode = \"drive\"\ndrive_percent = 0"),
+        Some(AutoDeleteLimit::DrivePercent(1))
+    );
+    assert_eq!(
+        read("mode = \"drive\"\ndrive_percent = 500"),
+        Some(AutoDeleteLimit::DrivePercent(90))
+    );
+}
+
+#[test]
+fn auto_delete_is_turned_off_when_the_output_folder_is_replaced() {
+    let mut config = Config {
+        output_dir: ".".into(),
+        ..Config::default()
+    };
+    config.auto_delete.mode = AutoDeleteMode::Files;
+    config.absolutize_output_dir();
+    assert_eq!(config.auto_delete.mode, AutoDeleteMode::Off);
+}
+
 /// An `[encode]` section parsed on its own -- every field it omits falls
 /// back to `EncodeConfig::default()`.
 fn encode_toml(text: &str) -> EncodeConfig {

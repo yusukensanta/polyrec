@@ -43,6 +43,10 @@ pub(super) enum SelfUpdateState {
 #[derive(Default)]
 pub(super) struct FreeSpaceCache {
     pub bytes: Option<u64>,
+    /// How full the drive is, in percent, if it's nearly full.
+    pub nearly_full: Option<u8>,
+    /// The folder whose drive was last said to be nearly full.
+    pub nearly_full_said: Option<PathBuf>,
     pub checked_at: Option<Instant>,
     pub checked_dir: Option<PathBuf>,
     /// The size of the file last asked about (the running recording).
@@ -65,7 +69,7 @@ impl FreeSpaceCache {
 /// What one disk probe found -- see `FreeSpaceCache`.
 pub(super) struct DiskProbe {
     pub dir: PathBuf,
-    pub free: Option<u64>,
+    pub space: Option<crate::disk_space::Space>,
     pub file: Option<(PathBuf, u64)>,
 }
 
@@ -73,12 +77,12 @@ impl DiskProbe {
     /// Free space on `dir`'s volume and the size of `file`, asked of the
     /// filesystem (blocking: run it off the dashboard's thread).
     pub fn run(dir: PathBuf, file: Option<PathBuf>) -> Self {
-        let free = crate::disk_space::free_bytes(&dir).ok();
+        let space = crate::disk_space::space(&dir).ok();
         let file = file.and_then(|path| {
             let len = std::fs::metadata(&path).ok()?.len();
             Some((path, len))
         });
-        Self { dir, free, file }
+        Self { dir, space, file }
     }
 }
 
@@ -416,6 +420,7 @@ pub(super) enum Popup {
     Quality,
     Hotkeys,
     Audio,
+    AutoDelete,
 }
 
 /// What Esc does (`escape_target`).

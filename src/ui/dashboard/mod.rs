@@ -6,6 +6,7 @@ mod min_width;
 
 mod actions;
 mod audio_popup;
+mod auto_delete;
 mod background;
 mod checks;
 mod color_profile;
@@ -191,6 +192,8 @@ pub struct App {
     hotkey_capture_warning: Option<String>,
     /// The Audio popup's "+ Add app" picker -- see `AddAppPicker`.
     add_app: AddAppPicker,
+    /// Deleting the oldest recordings over a limit -- see `auto_delete`.
+    auto_delete: auto_delete::AutoDelete,
     free_space: FreeSpaceCache,
     finalizing: Finalizing,
     export: ExportUi,
@@ -360,6 +363,7 @@ impl App {
             hotkey_capture_warning: None,
             last_window_pos: None,
             add_app: AddAppPicker::default(),
+            auto_delete: auto_delete::AutoDelete::default(),
             free_space: FreeSpaceCache::default(),
             finalizing: Finalizing::default(),
             export: ExportUi::default(),
@@ -521,6 +525,7 @@ impl eframe::App for App {
         self.render_audio_popup(ctx, s);
         self.render_quality_popup(ctx, s);
         self.render_hotkeys_popup(ctx, s);
+        self.render_auto_delete_popup(ctx, s);
         self.render_error_banner(ctx, s);
         self.render_self_update_popup(ctx, s);
         self.show_keyboard_focus(ctx);

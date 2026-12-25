@@ -14,6 +14,7 @@ mod i18n;
 mod logging;
 mod recording_naming;
 mod restart;
+mod retention;
 mod self_update;
 mod session;
 mod single_instance;

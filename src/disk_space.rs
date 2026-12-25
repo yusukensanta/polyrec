@@ -69,26 +69,56 @@ impl DiskSpaceGuard {
     }
 }
 
-/// Bytes free to the current user on the volume containing `path`. `path` must
+/// From this much of the drive used on, the dashboard says it's nearly full.
+pub const NEARLY_FULL_PERCENT: u8 = 90;
+
+/// A volume's size and what's free on it, in bytes, as far as the current
+/// user may use it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Space {
+    pub free: u64,
+    pub total: u64,
+}
+
+impl Space {
+    /// How much of the volume is used, in whole percent, if it's
+    /// `NEARLY_FULL_PERCENT` or more.
+    pub fn nearly_full(self) -> Option<u8> {
+        if self.total == 0 {
+            return None;
+        }
+        let used = self.total.saturating_sub(self.free);
+        let percent = (u128::from(used) * 100 / u128::from(self.total)) as u8;
+        (percent >= NEARLY_FULL_PERCENT).then_some(percent)
+    }
+}
+
+/// Bytes free to the current user on the volume containing `path`.
+pub fn free_bytes(path: &Path) -> Result<u64, AppError> {
+    space(path).map(|space| space.free)
+}
+
+/// The size of, and space free on, the volume containing `path`. `path` must
 /// already exist (a directory, typically) — pass the actual output directory,
 /// not a not-yet-created file path within it.
-pub fn free_bytes(path: &Path) -> Result<u64, AppError> {
+pub fn space(path: &Path) -> Result<Space, AppError> {
     let wide: Vec<u16> = path
         .as_os_str()
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
-    let mut free_bytes_available = 0u64;
+    let mut free = 0u64;
+    let mut total = 0u64;
     unsafe {
         GetDiskFreeSpaceExW(
             PCWSTR(wide.as_ptr()),
-            Some(&mut free_bytes_available),
-            None,
+            Some(&mut free),
+            Some(&mut total),
             None,
         )
         .windows_ctx(format_args!("GetDiskFreeSpaceExW({})", path.display()))?;
     }
-    Ok(free_bytes_available)
+    Ok(Space { free, total })
 }
 
 #[cfg(test)]
@@ -104,6 +134,25 @@ mod tests {
             free > 0,
             "expected some free space on the temp dir's volume"
         );
+    }
+
+    #[test]
+    fn a_real_drive_is_larger_than_whats_free_on_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let space = space(dir.path()).unwrap();
+        assert!(space.total >= space.free, "{space:?}");
+    }
+
+    #[test]
+    fn a_drive_is_nearly_full_from_90_percent_used() {
+        let used = |used: u64| Space {
+            free: 1_000 - used,
+            total: 1_000,
+        };
+        assert_eq!(used(899).nearly_full(), None);
+        assert_eq!(used(900).nearly_full(), Some(90));
+        assert_eq!(used(1_000).nearly_full(), Some(100));
+        assert_eq!(Space { free: 0, total: 0 }.nearly_full(), None);
     }
 
     #[test]
